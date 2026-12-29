@@ -13,8 +13,8 @@
   "dependencies": { "fflate": "^0.8.4", "qrcode-generator": "^2.0.4" },
   "keywords": ["sepa", "epc", "epc-qr", "epc069-12", "girocode", "payment-qr", "qr-code", "iban", "rf-reference", "iso11649", "camt053", "camt", "mt940", "bank-statement", "reconciliation", "invoice", "mcp", "mcp-server", "model-context-protocol"],
   "homepage": "https://billhaven.app/for-ai-agents/",
-  "repository": { "type": "git", "url": "git+https://github.com/mikebillnova-create/billhaven.git" },
-  "bugs": "https://github.com/mikebillnova-create/billhaven/issues",
+  "repository": { "type": "git", "url": "git+https://github.com/mikebillnova-create/billhaven-mcp.git" },
+  "bugs": "https://github.com/mikebillnova-create/billhaven-mcp/issues",
   "author": "Haven Digital Ltd",
   "license": "MIT"
 }

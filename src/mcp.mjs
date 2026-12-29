@@ -55,6 +55,7 @@ const TOOLS = [
     description: 'Compares open invoices with a bank statement on this computer (CAMT.052/053/054, MT940 or CSV, also zipped) and says per invoice: paid, check or not found. Returns only the matches, not the statement. "paid" needs both the reference and the exact amount.',
     inputSchema: { type: 'object', additionalProperties: false, required: ['file', 'invoices'], properties: { file: str('Path of the bank file on this computer'), invoices: { type: 'array', minItems: 1, maxItems: 1000, items: { type: 'object', additionalProperties: false, required: ['reference', 'amount'], properties: { reference: str('Invoice number or RF reference the customer had to mention'), amount: str('Amount in euro, for example "28.50"') } } } } },
     run({ file, invoices }) {
+      if (!Array.isArray(invoices) || !invoices.length || invoices.length > 1000) throw new Error('Give 1 to 1000 invoices');
       const open = invoices.map((v, id) => { const cent = parseAmount(typeof v.amount === 'number' ? v.amount.toFixed(2) : v.amount); if (!cent) throw new Error(`Invoice ${v.reference}: amount is not readable`); return { id, ref: v.reference, cent }; });
       const { format, count, credits } = readBankFile(bankFile(file)), hits = new Map(match(open, credits).map((m) => [m.id, m]));
       const SAY = { paid: 'reference and amount match', check: 'reference found, amount is different', maybe: 'no reference, but one payment has the same amount' };
@@ -65,12 +66,12 @@ const TOOLS = [
     description: 'Reads a bank file on this computer (CAMT.052/053/054, MT940 or CSV, also zipped) and returns totals and bookings with date, amount, name, IBAN, description and reference. This puts names and account numbers in the conversation; use match_payments when you only need to know who paid.',
     inputSchema: { type: 'object', additionalProperties: false, required: ['file'], properties: { file: str('Path of the bank file on this computer'), direction: str('Which bookings to return', { enum: ['all', 'in', 'out'], default: 'all' }), offset: { type: 'integer', minimum: 0, default: 0, description: 'Skip this many bookings' }, limit: { type: 'integer', minimum: 0, maximum: 500, default: 50, description: 'How many bookings to return; 0 for totals only' } } },
     run({ file, direction = 'all', offset = 0, limit = 50 }) {
-      const bytes = bankFile(file); let s;
+      const bytes = bankFile(file), from = Math.max(0, Math.trunc(offset) || 0), many = Math.min(500, Math.max(0, Math.trunc(limit) || 0)); let s;
       try { s = statementRows(bytes); } catch { s = { format: 'csv', accounts: [], rows: csvRows(decode(bytes)).map((r) => ({ ...r, ccy: 'EUR', status: '' })) }; }
       const booked = s.rows.filter((r) => r.status !== 'pending'), sum = {}; for (const r of booked) { const t = (sum[r.ccy] ??= { in: 0, out: 0 }); t[r.cent > 0 ? 'in' : 'out'] += r.cent; }
       const rows = s.rows.filter((r) => direction === 'all' || (direction === 'in') === r.cent > 0);
-      return text({ file_format: s.format, accounts: s.accounts, bookings: s.rows.length, totals: Object.fromEntries(Object.entries(sum).map(([c, t]) => [c, { in: euro(t.in), out: euro(t.out) }])), selected: rows.length, offset,
-        rows: rows.slice(offset, offset + limit).map(({ cent, ccy, ...r }) => ({ amount: euro(cent), currency: ccy, ...Object.fromEntries(Object.entries(r).filter(([k, v]) => v && k !== 'account')) })) });
+      return text({ file_format: s.format, accounts: s.accounts, bookings: s.rows.length, totals: Object.fromEntries(Object.entries(sum).map(([c, t]) => [c, { in: euro(t.in), out: euro(t.out) }])), selected: rows.length, offset: from,
+        rows: rows.slice(from, from + many).map(({ cent, ccy, ...r }) => ({ amount: euro(cent), currency: ccy, ...Object.fromEntries(Object.entries(r).filter(([k, v]) => v && k !== 'account')) })) });
     } },
 ];
 const LIST = TOOLS.map(({ run, ...t }) => ({ ...t, annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } }));

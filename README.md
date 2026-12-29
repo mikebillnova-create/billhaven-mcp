@@ -1,0 +1,91 @@
+# billhaven
+
+Euro bank payments for code and for AI assistants. Make a payment QR code, check one before you pay, and see which invoices were paid from a bank file.
+
+- **Library** for Node.js, two small dependencies.
+- **MCP server** for Claude, Cursor, VS Code and other apps that speak the Model Context Protocol.
+- **No network calls.** Everything runs on your computer. It cannot move money.
+
+The same code runs on [billhaven.app](https://billhaven.app/), where people without a terminal can do this in the browser.
+
+## Use it in an AI app
+
+You need Node.js 20 or newer.
+
+Claude Code:
+
+```sh
+claude mcp add billhaven -- npx -y github:mikebillnova-create/billhaven-mcp
+```
+
+Claude Desktop, Cursor and most other apps, in the MCP settings file:
+
+```json
+{ "mcpServers": { "billhaven": { "command": "npx", "args": ["-y", "github:mikebillnova-create/billhaven-mcp"] } } }
+```
+
+VS Code uses the key `servers` instead of `mcpServers`, in `.vscode/mcp.json`.
+
+Claude Desktop can also open `billhaven.mcpb` from the [latest release](https://github.com/mikebillnova-create/billhaven-mcp/releases/latest).
+
+Then ask, for example:
+
+- "Make a payment QR code for this invoice."
+- "Is this IBAN typed correctly?"
+- "Here is my bank file and my list of open invoices. Who paid?"
+
+| Tool | What it does |
+| --- | --- |
+| `create_payment_qr` | Checks the IBAN, then returns the QR code as an image, the text inside it and two links with the details filled in |
+| `check_payment` | Checks an IBAN, an RF reference or the text of a scanned QR code |
+| `create_reference` | Makes an RF reference (ISO 11649) with check digits |
+| `match_payments` | Compares open invoices with a bank file: paid, check or not found |
+| `read_bank_statement` | Returns totals and bookings from a bank file |
+
+### What the assistant gets to see
+
+`match_payments` returns only the invoices you asked about. The rest of the statement stays out of the conversation. `read_bank_statement` does return names and account numbers, and your AI app sends those to its model like anything else in the chat. Both tools refuse files without a bank file extension (`.xml`, `.sta`, `.940`, `.csv`, `.txt`, `.zip` and a few others) and files without bookings in them. A spreadsheet export with an amount column does look like a bank file, so only give it paths you mean. The server never writes files.
+
+## Use it in code
+
+```sh
+npm install github:mikebillnova-create/billhaven-mcp
+```
+
+```js
+import { createPayment, qrSvg, checkIban, readBankFile, match, parseAmount } from 'billhaven';
+import { readFileSync } from 'node:fs';
+
+const p = createPayment({ name: 'Bakery Sun', iban: 'NL91 ABNA 0417 1643 00', amount: '28.50', reference: '2027-0042' });
+p.payload;          // the text inside the QR code
+qrSvg(p.payload);   // the QR code as SVG; qrPng() gives PNG bytes
+
+checkIban('NL91ABNA0417164301'); // 'checksum': there is a typing mistake in it
+
+const { credits } = readBankFile(readFileSync('statement.xml')); // the file from your bank
+match([{ id: 1, ref: '2027-0042', cent: parseAmount('28.50') }], credits);
+// [{ id: 1, status: 'paid', got: 2850, ... }]
+```
+
+Amounts are whole cents. `billhaven/core` has everything except files and images, uses no Node.js functions and has no dependencies, so it also runs in a browser.
+
+## What it reads
+
+| Format | Notes |
+| --- | --- |
+| CAMT.052, CAMT.053, CAMT.054 | XML, also as a zip |
+| MT940 | `.sta`, `.940`, `.swi`, `.txt` |
+| CSV | Finds the columns by their names, in English, Dutch and German |
+
+Checked by hand against public sample files (not in this repository) in the formats of ABN AMRO, ASN, Commerzbank, Deutsche Bank, DKB, ING, KBC, Knab, N26, Rabobank, SNS, Sparkasse, Triodos and Volksbank. Banks change their files. If yours reads wrong, open an issue with a file in which you changed the names and numbers. Never post a real statement.
+
+## Good to know
+
+- The QR code follows EPC069-12, called GiroCode in Germany and Austria. Many Dutch banking apps do not read it. Send a bill link there.
+- "paid" needs both the reference and the exact amount. A payment with the same amount but no reference is reported as "check".
+- A correct IBAN says nothing about who owns the account. Compare the name with the bill.
+- Bookings that are still pending, and bookings in another currency than the euro, do not count as a payment.
+
+## Licence
+
+MIT. Made by [Haven Digital Ltd](https://havendigital.co.uk), the company behind [BillHaven](https://billhaven.app/).

@@ -39,6 +39,7 @@ test('tools: QR with image and links, check, reference', () => {
 test('tools: matching returns only the matches, and only bank files are opened', () => {
   const f = file('bank.xml', camt), m = call('match_payments', { file: f, invoices: [{ reference: RF, amount: '28.50' }, { reference: '2026-0042', amount: '20' }, { reference: '2026-0099', amount: '45' }, { reference: '2026-0100', amount: '1' }] }).structuredContent;
   assert.deepEqual(m.invoices.map((i) => i.status), ['paid', 'check', 'check', 'not_found']); assert.ok(!JSON.stringify(m).includes('Jansen') && !JSON.stringify(m).includes('coffee'));
+  assert.match(call('match_payments', { file: f, invoices: [] }).content[0].text, /1 to 1000/); assert.equal(call('read_bank_statement', { file: f, offset: -5, limit: 1e9 }).structuredContent.offset, 0);
   const s = call('read_bank_statement', { file: f, direction: 'in', limit: 1 }).structuredContent; assert.deepEqual([s.bookings, s.selected, s.rows.length, s.totals.EUR.in, s.totals.EUR.out], [4, 3, 1, '83.50', '-9.99']);
   for (const [p, why] of [[file('id_rsa', 'secret'), /Not a bank file/], [path.join(dir, 'no.xml'), /not found/], [file('note.txt', 'hello'), /No column/]]) { const r = call('read_bank_statement', { file: p }); assert.ok(r.isError); assert.match(r.content[0].text, why); }
   fs.symlinkSync(path.join(dir, 'id_rsa'), path.join(dir, 'link.xml')); assert.match(call('read_bank_statement', { file: path.join(dir, 'link.xml') }).content[0].text, /Not a bank file/);
