@@ -67,6 +67,8 @@ match([{ id: 1, ref: '2027-0042', cent: parseAmount('28.50') }], credits);
 // [{ id: 1, status: 'paid', got: 2850, ... }]
 ```
 
+For a donation, pass `amount: null`: the code then has no amount and the payer types it in. Leaving `amount` out is an error, so a gap in your data does not turn into an open amount. For an account outside the EEA, such as Switzerland or the United Kingdom, pass `bic` as well: the standard asks for it there.
+
 Amounts are whole cents. `billhaven/core` has everything except files and images, uses no Node.js functions and has no dependencies, so it also runs in a browser.
 
 ## What it reads
@@ -82,6 +84,7 @@ Checked by hand against public sample files (not in this repository) in the form
 ## Good to know
 
 - The QR code follows EPC069-12, called GiroCode in Germany and Austria. Many Dutch banking apps do not read it. Send a bill link there.
+- A code without an amount is allowed by the standard, but not every banking app accepts it. Test it before you print posters.
 - "paid" needs both the reference and the exact amount. A payment with the same amount but no reference is reported as "check".
 - A correct IBAN says nothing about who owns the account. Compare the name with the bill.
 - Bookings that are still pending, and bookings in another currency than the euro, do not count as a payment.

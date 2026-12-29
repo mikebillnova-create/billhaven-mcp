@@ -2,19 +2,21 @@
 import qrcode from 'qrcode-generator';
 import { deflateSync } from 'node:zlib';
 import { unzipSync } from 'fflate';
-import { checkIban, cleanIban, clip, epc, parseAmount, readBankFile as readOne, statementRows as rowsOne } from './core.mjs';
+import { checkIban, cleanIban, clip, epc, isBic, needsBic, parseAmount, readBankFile as readOne, statementRows as rowsOne } from './core.mjs';
 export * from './core.mjs';
 
 const IBAN_ERROR = { empty: 'IBAN is missing', format: 'This is not an IBAN', country: 'IBAN is not from a SEPA country', length: 'IBAN has the wrong length for its country', checksum: 'IBAN check digits are wrong: there is a typing mistake in it' };
 
-/** {name, iban, amount: "28.50" | 28.5, reference?} -> {name, iban, cent, reference, payload}. Throws an Error with a readable message. */
-export function createPayment({ name, iban, amount, reference = '' }) {
-  const state = checkIban(iban), who = clip(name, 70), cent = parseAmount(typeof amount === 'number' ? amount.toFixed(2) : amount);
+/** {name, iban, amount: "28.50" | 28.5 | null, reference?, bic?} -> {name, iban, bic, cent, reference, payload}. Throws an Error with a readable message.
+ *  amount null means: the payer fills it in, for donations. Leaving it out stays an error, so a missing amount in your data is noticed. */
+export function createPayment({ name, iban, amount, reference = '', bic = '' }) {
+  const state = checkIban(iban), who = clip(name, 70), open = amount === null, cent = open ? null : parseAmount(typeof amount === 'number' ? amount.toFixed(2) : amount), swift = String(bic ?? '').replace(/\s/g, '').toUpperCase();
   if (state !== 'ok') throw new Error(IBAN_ERROR[state]);
   if (!who) throw new Error('Name of the receiver is missing');
-  if (!cent) throw new Error('Amount must be between 0.01 and 999999999.99 euro');
-  const b = { name: who, iban: cleanIban(iban), cent, ref: clip(reference, 140) };
-  return { name: b.name, iban: b.iban, cent, reference: b.ref, payload: epc(b) };
+  if (!open && !cent) throw new Error('Amount must be between 0.01 and 999999999.99 euro');
+  if (swift ? !isBic(swift) : needsBic(iban)) throw new Error(swift ? 'This is not a BIC: it has 8 or 11 characters' : `Accounts in ${cleanIban(iban).slice(0, 2)} need the BIC of the bank in the code`);
+  const b = { name: who, iban: cleanIban(iban), bic: swift, cent, ref: clip(reference, 140) };
+  return { name: b.name, iban: b.iban, bic: swift, cent, reference: b.ref, payload: epc(b) };
 }
 
 const matrix = (text) => { const q = qrcode(0, 'M'); q.addData(unescape(encodeURIComponent(text)), 'Byte'); q.make(); return q; };

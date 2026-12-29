@@ -23,15 +23,16 @@ function bankFile(path) {
   if (statSync(p).size > 5e7) throw new Error('File is larger than 50 MB');
   return new Uint8Array(readFileSync(p));
 }
-const link = (path, b) => `https://billhaven.app${path}` + new URLSearchParams({ name: b.name, iban: b.iban, amount: euro(b.cent), ...(b.reference && { ref: b.reference }) }).toString().replace(/\+/g, '%20');
+const link = (path, b) => `https://billhaven.app${path}` + new URLSearchParams({ name: b.name, iban: b.iban, ...(b.cent && { amount: euro(b.cent) }), ...(b.reference && { ref: b.reference }) }).toString().replace(/\+/g, '%20');
 
 const TOOLS = [
   { name: 'create_payment_qr', title: 'Create a payment QR code',
-    description: 'Makes a SEPA payment QR code (EPC069-12, in Germany and Austria known as GiroCode) for an invoice, bill or donation in euro. Returns the image, the text inside the code and two links that open the same details in the browser. Checks the IBAN first.',
-    inputSchema: { type: 'object', additionalProperties: false, required: ['name', 'iban', 'amount'], properties: { name: str('Who receives the money, as on the bill'), iban: str('Account number of the receiver, copied from the bill'), amount: str('Amount in euro, for example "28.50"'), reference: str('Invoice number or payment reference, up to 140 characters') } },
+    description: 'Makes a SEPA payment QR code (EPC069-12, in Germany and Austria known as GiroCode) for an invoice, bill or donation in euro. Returns the image, the text inside the code and, when there is an amount, two links that open the same details in the browser. Checks the IBAN first.',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['name', 'iban'], properties: { name: str('Who receives the money, as on the bill'), iban: str('Account number of the receiver, copied from the bill'), amount: str('Amount in euro, for example "28.50"'), open_amount: { type: 'boolean', description: 'Set to true instead of giving an amount when the payer decides how much, as with a donation. Never for a bill' }, reference: str('Invoice number or payment reference, up to 140 characters'), bic: str('BIC of the bank. Only needed for accounts outside the EEA, such as Switzerland and the United Kingdom') } },
     run(a) {
-      const b = createPayment(a);
-      return text({ name: b.name, iban: prettyIban(b.iban), amount: euro(b.cent), currency: 'EUR', reference: b.reference, qr_text: b.payload, print_or_download: link('/sepa-qr-code-generator/#', b), share_as_bill_link: link('/app/#pop?', b), note: 'Compare name, IBAN and amount with the bill before anyone pays. Many Dutch banking apps do not read this code; share the bill link there.' }, [{ type: 'image', data: qrPng(b.payload).toString('base64'), mimeType: 'image/png' }]);
+      if (!a.amount && a.open_amount !== true) throw new Error('Amount is missing. Copy it from the bill, or set open_amount to true for a donation where the payer decides');
+      const b = createPayment({ ...a, amount: a.amount || null });
+      return text({ name: b.name, iban: prettyIban(b.iban), ...(b.bic && { bic: b.bic }), amount: b.cent ? euro(b.cent) : null, currency: 'EUR', reference: b.reference, qr_text: b.payload, ...(b.cent && { print_or_download: link('/sepa-qr-code-generator/#', b), share_as_bill_link: link('/app/#pop?', b) }), note: (b.cent ? '' : 'No amount in the code: the payer types it in, and not every banking app allows that. ') + 'Compare name, IBAN and amount with the bill before anyone pays. Many Dutch banking apps do not read this code; share the bill link there.' }, [{ type: 'image', data: qrPng(b.payload).toString('base64'), mimeType: 'image/png' }]);
     } },
   { name: 'check_payment', title: 'Check an IBAN, reference or QR text',
     description: 'Checks payment details before someone pays: IBAN length and check digits, RF reference check digits, or the full text of a scanned payment QR code. It cannot see who owns an account.',
@@ -41,7 +42,7 @@ const TOOLS = [
       const out = {}, look = (i) => ({ iban: prettyIban(i), result: checkIban(i), country: cleanIban(i).slice(0, 2) });
       if (iban) out.iban = look(iban);
       if (reference) out.reference = { reference, valid_rf: validRf(reference) };
-      if (qr) { const e = parseEpc(qr); out.qr = e ? { is_payment_code: true, name: e.name, ...look(e.iban), amount: e.cent === null ? null : euro(e.cent), reference: e.ref } : { is_payment_code: false, note: /^https?:/i.test(qr.trim()) ? 'This code opens a website. It is not a bank payment.' : 'Not a SEPA payment code.' }; }
+      if (qr) { const e = parseEpc(qr); out.qr = e ? { is_payment_code: true, name: e.name, ...look(e.iban), ...(e.bic && { bic: e.bic }), amount: e.cent === null ? null : euro(e.cent), reference: e.ref } : { is_payment_code: false, note: /^https?:/i.test(qr.trim()) ? 'This code opens a website. It is not a bank payment.' : 'Not a SEPA payment code.' }; }
       return text(out);
     } },
   { name: 'create_reference', title: 'Create a payment reference',

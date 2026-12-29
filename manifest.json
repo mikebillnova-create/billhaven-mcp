@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "billhaven",
   "display_name": "BillHaven",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Make and check euro payment QR codes, and see which invoices were paid from a bank file. No network calls.",
   "author": { "name": "Haven Digital Ltd", "url": "https://billhaven.app/" },
   "repository": { "type": "git", "url": "https://github.com/mikebillnova-create/billhaven-mcp.git" },

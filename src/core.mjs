@@ -69,10 +69,14 @@ export function findRf(text) {
 
 // ---------------------------------------------------------------- payment QR (EPC069-12, also known as GiroCode)
 export const clip = (s, n) => String(s ?? '').replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, n);
-/** {name, iban, cent, ref} -> the text that goes into the QR code. Check the fields first (checkIban, parseAmount). */
+/** EPC069-12 leaves the BIC out inside the EEA and asks for it elsewhere in SEPA. */
+const NOT_EEA = new Set(['AD', 'AL', 'CH', 'GB', 'GI', 'MC', 'MD', 'ME', 'MK', 'RS', 'SM', 'VA']);
+export const needsBic = (iban) => NOT_EEA.has(cleanIban(iban).slice(0, 2));
+export const isBic = (s) => /^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(s);
+/** {name, iban, cent, ref, bic?} -> the text that goes into the QR code. Check the fields first (checkIban, parseAmount). cent 0 or null leaves the amount open. */
 export function epc(b) {
-  // An RF reference belongs in the structured field, but more bank apps take over the free text field.
-  const lines = ['BCD', '002', '1', 'SCT', '', b.name, b.iban, `EUR${Math.floor(b.cent / 100)}.${String(b.cent % 100).padStart(2, '0')}`, '', '', b.ref || ''];
+  // An RF reference belongs in the structured field, but more bank apps take over the free text field. Without an amount the payer fills it in (donations).
+  const lines = ['BCD', '002', '1', 'SCT', b.bic || '', b.name, b.iban, b.cent ? `EUR${Math.floor(b.cent / 100)}.${String(b.cent % 100).padStart(2, '0')}` : '', '', '', b.ref || ''];
   while (lines.at(-1) === '') lines.pop();
   const p = lines.join('\n');
   if (new TextEncoder().encode(p).length > 331) throw new Error('too_long');
@@ -82,7 +86,7 @@ export function parseEpc(payload) {
   const r = String(payload ?? '').replace(/\r\n?/g, '\n').split('\n').map((x) => x.trim());
   if (r[0] !== 'BCD' || r[3] !== 'SCT') return null;
   const m = /^EUR(\d+(?:\.\d{1,2})?)$/.exec(r[7] || '');
-  return { name: r[5] || '', iban: cleanIban(r[6]), cent: m ? Math.round(Number(m[1]) * 100) : null, ref: r[9] || r[10] || '' };
+  return { name: r[5] || '', iban: cleanIban(r[6]), ...(r[4] && { bic: r[4] }), cent: m ? Math.round(Number(m[1]) * 100) : null, ref: r[9] || r[10] || '' };
 }
 
 // ---------------------------------------------------------------- reading pasted invoice text

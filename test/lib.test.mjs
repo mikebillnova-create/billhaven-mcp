@@ -12,6 +12,14 @@ test('payment: checks first, then the exact EPC text', () => {
   assert.equal(B.createPayment({ name: 'x', iban: IBAN, amount: 28.5 }).cent, 2850);
   for (const [bad, why] of [[{ iban: 'NL91ABNA0417164301' }, /typing mistake/], [{ iban: 'US12345678901234' }, /SEPA/], [{ amount: '0' }, /Amount/], [{ name: ' ' }, /Name/]]) assert.throws(() => B.createPayment({ name: 'x', iban: IBAN, amount: '1', ...bad }), why);
 });
+test('payment: open amount only on purpose, BIC only where the standard asks for it', () => {
+  assert.equal(B.createPayment({ name: 'Animal Shelter', iban: IBAN, amount: null, reference: 'Donation' }).payload, `BCD\n002\n1\nSCT\n\nAnimal Shelter\n${IBAN}\n\n\n\nDonation`);
+  assert.throws(() => B.createPayment({ name: 'x', iban: IBAN }), /Amount/); assert.throws(() => B.createPayment({ name: 'x', iban: IBAN, amount: '' }), /Amount/);
+  const CH = 'CH9300762011623852957', p = B.createPayment({ name: 'x', iban: CH, amount: '5', bic: 'posochbe xxx' }); assert.equal(p.payload.split('\n')[4], 'POSOCHBEXXX'); assert.equal(B.parseEpc(p.payload).bic, 'POSOCHBEXXX');
+  assert.throws(() => B.createPayment({ name: 'x', iban: CH, amount: '5' }), /CH need the BIC/); assert.throws(() => B.createPayment({ name: 'x', iban: IBAN, amount: '5', bic: 'ABNA' }), /not a BIC/);
+  assert.match(call('create_payment_qr', { name: 'x', iban: IBAN }).content[0].text, /Amount is missing/); assert.match(call('create_payment_qr', { name: 'x', iban: IBAN, amount: '0', open_amount: true }).content[0].text, /Amount must/);
+  const o = call('create_payment_qr', { name: 'x', iban: IBAN, open_amount: true }).structuredContent; assert.equal(o.amount, null); assert.ok(!o.share_as_bill_link && /No amount/.test(o.note)); assert.equal(call('check_payment', { qr_text: o.qr_text }).structuredContent.qr.amount, null);
+});
 test('bank files: zip, CAMT, MT940 and CSV give the same kind of answer', () => {
   const zip = zipSync({ 'a.xml': strToU8(camt), 'b.sta': strToU8(mt940), 'readme.pdf': strToU8('x') });
   assert.deepEqual([B.readBankFile(zip).count, B.readBankFile(zip).credits.length], [5, 4]);
