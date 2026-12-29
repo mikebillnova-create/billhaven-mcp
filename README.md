@@ -37,7 +37,7 @@ Then ask, for example:
 
 | Tool | What it does |
 | --- | --- |
-| `create_payment_qr` | Checks the IBAN, then returns the QR code as an image, the text inside it and two links with the details filled in |
+| `create_payment_qr` | Checks the IBAN, then returns the QR code as an image, the text inside it and two links with the details filled in (no links for an open amount) |
 | `check_payment` | Checks an IBAN, an RF reference or the text of a scanned QR code |
 | `create_reference` | Makes an RF reference (ISO 11649) with check digits |
 | `match_payments` | Compares open invoices with a bank file: paid, check or not found |
@@ -50,9 +50,9 @@ Then ask, for example:
 
 ### Paying many invoices at once
 
-`make_payment_file` reads the account numbers from the e-invoices itself, so the model does not type them over. It writes one new `.xml` file and never replaces an existing one. Direct debits, credit notes, invoices that are already paid, other currencies, duplicates and invoices you sent yourself (they would pay your own account) stay out, with the reason. If an account is not in the name of the supplier, the list says so. A normal PDF has no invoice data inside: let the assistant read it, and compare what it filled in with the PDF.
+`make_payment_file` reads the account numbers from the e-invoices itself, so the model does not retype them. It writes one new `.xml` file and never replaces an existing one. Direct debits, credit notes, invoices that are already paid, other currencies, duplicates and invoices you sent yourself (they would pay your own account) stay out, with the reason. The list also says so when the account is in another name than the supplier, or when an invoice names more than one account. A normal PDF has no invoice data inside: let the assistant read it, and compare what it filled in with the PDF.
 
-The file does not pay anything. You upload it in your online banking and approve it there. Compare the account number of a new supplier with a source you trust first: an invoice can be forged, and this tool cannot see that.
+The file does not pay anything. You upload it to your online bank and approve it there. Compare the account number of a new supplier with a source you trust first: an invoice can be forged, and this tool cannot see that.
 
 No other tool writes files.
 
@@ -79,7 +79,7 @@ match([{ id: 1, ref: '2027-0042', cent: parseAmount('28.50') }], credits);
 
 For a donation, pass `amount: null`: the code then has no amount and the payer types it in. Leaving `amount` out is an error, so a gap in your data does not turn into an open amount. For an account outside the EEA, such as Switzerland or the United Kingdom, pass `bic` as well: the standard asks for it there.
 
-Amounts are whole cents. `billhaven/core` has everything except files and images, uses no Node.js functions and has no dependencies, so it also runs in a browser.
+Amounts are whole cents. `billhaven/core` has the payment, IBAN, reference and bank file functions, uses no Node.js functions and has no dependencies, so it also runs in a browser.
 
 ## What it reads
 
@@ -105,7 +105,7 @@ Checked by hand against public sample files (not in this repository) in the form
 - **Collected by us:** nothing. The server sends nothing to Haven Digital Ltd or anyone else.
 - **Use and storage:** it reads only the files whose path you or your assistant give it, and keeps nothing after the answer. `make_payment_file` saves the file you asked for, on your computer.
 - **Shared with others:** the answer of a tool goes to your AI app and its model, like the rest of your conversation. `match_payments` returns only the matches; `read_bank_statement` returns names and account numbers. The two links from `create_payment_qr` hold the payment details behind the `#`, a part that browsers do not send to a server.
-- **How long:** we hold no data, so there is nothing to delete at our side.
+- **How long:** we hold no data, so there is nothing to delete on our side.
 - **Contact:** mike@havendigital.co.uk. Full text: https://billhaven.app/privacy/
 
 ## Licence

@@ -2532,12 +2532,12 @@ import { inflateSync as inflateSync2 } from "node:zlib";
 
 // src/sepa.mjs
 function boom(xml) {
-  const ruw = String(xml).replace(/^\uFEFF/, ""), x2 = ruw.lastIndexOf("<!--") > ruw.lastIndexOf("-->") ? "<!--" : ruw.replace(/<!--[\s\S]*?-->/g, "");
+  const x2 = String(xml).replace(/^\uFEFF/, "");
   if (/<!DOCTYPE|<!ENTITY/i.test(x2)) throw new Error("xml");
   if ([["<!--", "-->"], ["<![CDATA[", "]]>"], ["<?", "?>"]].some(([a, b]) => x2.lastIndexOf(a) > x2.lastIndexOf(b))) throw new Error("xml");
   const top = { n: "", a: "", k: [], t: "" }, pad = [top];
   let na = 0;
-  for (const m of x2.matchAll(/<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<(\/?)([^\s/<>]+)((?:"[^"]*"|'[^']*'|[^"'<>])*?)(\/?)>/g)) {
+  for (const m of x2.matchAll(/<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<(\/?)([^\s/<>]+)((?:"[^"]*"|'[^']*'|[^"'<>])*?)(\/?)>/g)) {
     const nu = pad.at(-1);
     nu.t += ent2(x2.slice(na, m.index));
     na = m.index + m[0].length;
@@ -2563,6 +2563,7 @@ var alle = (e, pad) => pad.split("/").reduce((l, n) => l.flatMap((y) => y.k.filt
 var een = (e, pad) => alle(e, pad)[0];
 var tekst = (e, pad) => clip(een(e, pad)?.t, 300);
 var cent = (s) => /^\s*-?\d+(\.\d+)?\s*$/.test(s) ? Math.round(Number(s) * 100) : NaN;
+var munt = (e) => /\bcurrencyID\s*=\s*["']\s*([^"'\s]+)/.exec(e?.a ?? "")?.[1] ?? "";
 var dag = (s) => /^\d{8}$/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6)}` : /^\d{4}-\d\d-\d\d/.test(s) ? s.slice(0, 10) : "";
 var OVER = /* @__PURE__ */ new Set(["1", "30", "31", "42", "57", "58", "97", "ZZZ", ""]);
 function eFactuur(xml) {
@@ -2583,6 +2584,10 @@ function eFactuur(xml) {
       code: tekst(m, "TypeCode"),
       ref: tekst(S, "PaymentReference"),
       ccy: tekst(S, "InvoiceCurrencyCode"),
+      munt: munt(een(som, "DuePayableAmount")),
+      codes: M.map((y) => tekst(y, "TypeCode")),
+      rek: M.map((y) => tekst(y, "PayeePartyCreditorFinancialAccount/IBANID")),
+      machtiging: tekst(S, "SpecifiedTradePaymentTerms/DirectDebitMandateID"),
       cent: cent(een(som, "DuePayableAmount")?.t ?? ""),
       total: cent(een(som, "GrandTotalAmount")?.t ?? ""),
       due: dag(alle(S, "SpecifiedTradePaymentTerms/DueDateDateTime/DateTimeString").map((y) => y.t.trim())[0] ?? "")
@@ -2601,14 +2606,19 @@ function eFactuur(xml) {
       code: tekst(m, "PaymentMeansCode"),
       ref: tekst(m, "PaymentID"),
       ccy: tekst(r, "DocumentCurrencyCode"),
+      munt: munt(een(som, "PayableAmount")),
+      codes: M.map((y) => tekst(y, "PaymentMeansCode")),
+      rek: M.map((y) => tekst(y, "PayeeFinancialAccount/ID")),
+      machtiging: M.map((y) => tekst(y, "PaymentMandate/ID")).find(Boolean),
       cent: cent(een(som, "PayableAmount")?.t ?? ""),
       total: cent(een(som, "TaxInclusiveAmount")?.t ?? ""),
       due: dag(tekst(r, "DueDate") || tekst(m, "PaymentDueDate"))
     };
   } else throw new Error("factuur");
   if (!Number.isFinite(f.cent) || !f.ccy) throw new Error("factuur");
-  const soort = f.ccy !== "EUR" ? "valuta" : /^(381|396|532|83)$/.test(f.type) || f.cent < 0 ? "credit" : f.cent === 0 ? "nul" : /^(49|59)$/.test(f.code) ? "incasso" : !OVER.has(f.code) ? "anders" : "betaal";
-  return { nr: f.nr, seller: f.seller, name: clip(f.acc || f.payee || f.seller, 70), iban: cleanIban(f.iban), bic: cleanIban(f.bic), cent: f.cent, ccy: f.ccy, ref: clip(f.ref || f.nr, 140), due: f.due, date: f.date, code: f.code, total: f.total, soort };
+  const incasso = f.machtiging || f.codes.some((c) => /^(49|59)$/.test(c));
+  const soort = f.ccy !== "EUR" || f.munt && f.munt !== "EUR" ? "valuta" : /^(81|83|261|262|296|308|381|396|420|458|502|503|532)$/.test(f.type) || f.cent < 0 ? "credit" : f.cent === 0 ? "nul" : incasso ? "incasso" : !OVER.has(f.code) ? "anders" : "betaal";
+  return { nr: f.nr, seller: f.seller, name: clip(f.acc || f.payee || f.seller, 70), iban: cleanIban(f.iban), bic: cleanIban(f.bic), cent: f.cent, ccy: f.ccy, ref: clip(f.ref || f.nr, 140), due: f.due, date: f.date, code: f.code, total: f.total, soort, meer: new Set(f.rek.map(cleanIban).filter(Boolean)).size > 1 };
 }
 function keur(rijen, eigen = "") {
   const gezien = /* @__PURE__ */ new Map(), zelf = cleanIban(eigen);
@@ -2621,11 +2631,12 @@ function keur(rijen, eigen = "") {
 }
 var NAAR = { ä: "ae", ö: "oe", ü: "ue", Ä: "Ae", Ö: "Oe", Ü: "Ue", ß: "ss", æ: "ae", Æ: "Ae", ø: "o", Ø: "O", å: "a", Å: "A", ł: "l", Ł: "L", đ: "d", Đ: "D", ð: "d", þ: "th", œ: "oe", Œ: "Oe", ı: "i", "&": "+", "’": "'", "‘": "'", "´": "'", "`": "'", "–": "-", "—": "-", _: "-", "€": "EUR" };
 var schoon = (s, n = 70) => clip([...String(s ?? "").normalize("NFC")].map((c) => NAAR[c] ?? c).join("").normalize("NFD").replace(new RegExp("\\p{M}", "gu"), "").replace(/[^A-Za-z0-9/\-?:().,'+ ]/g, " ").replace(/\/{2,}/g, "/"), n).replace(/^[/ ]+|[/ ]+$/g, "");
-var VORM = /^(gmbh|mbh|ohg|ltd|llc|inc|vof|sarl|sas|srl|und|and|the|van|der|den|von)$/;
+var VORM = /^(gmbh|mbh|ohg|kg|ag|ug|se|eg|ev|co|ltd|llc|inc|bv|nv|vof|sa|sarl|sas|srl|spa|und|and|the|van|der|den|de|von|en|et)$/;
 var andereNaam = (a, b) => {
-  const w = (s) => (schoon(s, 300).toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter((y) => !VORM.test(y)), m = w(a), n = w(b);
-  return m.length > 0 && n.length > 0 && !m.some((y) => n.includes(y));
+  const w = (s) => (schoon(s, 300).toLowerCase().replace(/\./g, "").match(/[a-z0-9]{2,}/g) ?? []).filter((y) => !VORM.test(y)), [m, n] = [w(a), w(b)].sort((x2, y) => x2.length - y.length);
+  return !!a && !!b && schoon(a).toLowerCase() !== schoon(b).toLowerCase() && (!m.length || !m.every((y) => n.includes(y)));
 };
+var verlies = (s) => [...String(s ?? "").normalize("NFD").replace(new RegExp("\\p{M}", "gu"), "")].some((c) => new RegExp("\\p{L}", "u").test(c) && !NAAR[c] && !/[A-Za-z]/.test(c));
 var esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 var geld = (c) => `${Math.floor(c / 100)}.${String(c % 100).padStart(2, "0")}`;
 var ogm = (ref) => {
@@ -2686,10 +2697,14 @@ function pdfXml(bytes) {
   }
   return out;
 }
-function list(paths) {
+function list(paths, skipped = []) {
   const all = paths.flatMap((x2) => {
     const p = realpathSync(path(x2));
-    return statSync(p).isDirectory() ? readdirSync(p, { withFileTypes: true }).filter((f) => f.isFile() && OK.includes(extname(f.name).toLowerCase())).map((f) => join(p, f.name)).sort() : [p];
+    return statSync(p).isDirectory() ? readdirSync(p).sort().map((f) => join(p, f)).filter((f) => {
+      const s = statSync(f, { throwIfNoEntry: false }), ok = s?.isFile() && OK.includes(extname(f).toLowerCase());
+      if (!ok) skipped.push({ from: basename(f), why: s?.isDirectory() ? "folder, not opened" : "not an .xml or .pdf file" });
+      return ok;
+    }) : [p];
   });
   for (const p of all) if (!OK.includes(extname(p).toLowerCase())) throw new Error(`Not an invoice file: ${basename(p)}. Allowed: ${OK.join(" ")}`);
   return [...new Set(all)];
@@ -2698,10 +2713,15 @@ function readInvoice(p) {
   const file = basename(p);
   if (statSync(p).size > 2e7) return { file, problem: "larger than 20 MB" };
   const bytes = new Uint8Array(readFileSync(p)), pdf = bytes[0] === 37 && bytes[1] === 80;
-  for (const x2 of pdf ? pdfXml(bytes) : [bytes]) try {
-    return { file, invoice: eFactuur(decode(x2)) };
-  } catch {
-  }
+  const all = (pdf ? pdfXml(bytes) : [bytes]).flatMap((x2) => {
+    try {
+      return [eFactuur(decode(x2))];
+    } catch {
+      return [];
+    }
+  });
+  if (new Set(all.map((f) => [f.nr, f.cent, f.iban].join("|"))).size > 1) return { file, problem: "two different invoices inside this PDF: pay these by hand" };
+  if (all.length) return { file, invoice: all[0] };
   return { file, problem: pdf ? "no readable e-invoice inside this PDF: read it and give its details under payments" : "not a readable e-invoice" };
 }
 
@@ -2713,7 +2733,7 @@ var VERSIONS = [MODERN, ...LEGACY];
 var INFO = { name: "billhaven", title: "BillHaven", version };
 var CAPS = { tools: {} };
 var KEY = "io.modelcontextprotocol/";
-var INSTRUCTIONS = "Euro bank payments in the SEPA area. Copy IBAN, name and amount from the bill itself and never guess an account number. These tools do not move money: the person pays in their own bank. To see which invoices were paid, use match_payments, which returns only the matches and keeps the rest of the bank statement out of the conversation. To pay many invoices at once, use make_payment_file: it reads the e-invoices itself, so no account number is typed over.";
+var INSTRUCTIONS = "Euro bank payments in the SEPA area. Copy IBAN, name and amount from the bill itself and never guess an account number. These tools do not move money: the person pays in their own bank. To see which invoices were paid, use match_payments, which returns only the matches and keeps the rest of the bank statement out of the conversation. To pay many invoices at once, use make_payment_file: it reads the e-invoices itself, so no account number is retyped.";
 var euro = (cent2) => (cent2 / 100).toFixed(2);
 var text = (data, extra = []) => ({ content: [...extra, { type: "text", text: JSON.stringify(data, null, 1) }], structuredContent: data });
 var str = (description, more = {}) => ({ type: "string", description, ...more });
@@ -2806,9 +2826,9 @@ var TOOLS = [
       if (!/\.xml$/i.test(to)) throw new Error("save_as must end in .xml");
       if (!schoon(name)) throw new Error("payer_name is missing");
       if (checkIban(iban) !== "ok") throw new Error("payer_iban is not a valid IBAN");
-      if (date && (!/^\d{4}-\d\d-\d\d$/.test(date) || Number.isNaN(Date.parse(date)) || date < today)) throw new Error("date must be today or later, as YYYY-MM-DD");
+      if (date && (!/^\d{4}-\d\d-\d\d$/.test(date) || Number.isNaN(Date.parse(date)) || (/* @__PURE__ */ new Date(`${date}T00:00:00Z`)).toISOString().slice(0, 10) !== date || date < today)) throw new Error("date must be today or later, as YYYY-MM-DD");
       const rows = payments.map((p, i2) => ({ from: `payments[${i2}]`, name: p.name, iban: cleanIban(p.iban), bic: cleanIban(p.bic ?? ""), cent: parseAmount(typeof p.amount === "number" ? p.amount.toFixed(2) : p.amount) || 0, ref: p.reference ?? "" }));
-      for (const f of list(invoices).map(readInvoice)) {
+      for (const f of list(invoices, out).map(readInvoice)) {
         if (f.problem) out.push({ from: f.file, why: f.problem });
         else if (f.invoice.soort !== "betaal") out.push({ from: f.file, supplier: f.invoice.seller, invoice: f.invoice.nr, why: WHY[f.invoice.soort] });
         else rows.push({ from: f.file, ...f.invoice });
@@ -2828,7 +2848,7 @@ var TOOLS = [
       } catch (e) {
         throw new Error(e.code === "EEXIST" ? "save_as already exists. Choose another name" : `Cannot write save_as (${e.code})`);
       }
-      return text({ file: to, format: `pain.001.001.${format}`, pay_on: day, payments: good.length, total: euro(totaal(good)), currency: "EUR", list: good.map((r) => ({ from: r.from, name: r.name, iban: prettyIban(r.iban), amount: euro(r.cent), reference: r.ref, ...r.due && { due: r.due }, ...andereNaam(r.seller ?? "", r.name) && { supplier: r.seller, check: "the account is not in the name of this supplier" } })), left_out: out, note: "Nothing has been paid. Show this list to the person and let them compare the account numbers with the invoices, above all for a new supplier and where the list says check. They upload the file in their online banking (batch payment or file upload) and approve it there." });
+      return text({ file: to, format: `pain.001.001.${format}`, pay_on: day, payments: good.length, total: euro(totaal(good)), currency: "EUR", list: good.map((r) => ({ from: r.from, name: schoon(r.name), iban: prettyIban(r.iban), amount: euro(r.cent), reference: schoon(r.ref, 140), ...r.due && { due: r.due }, ...andereNaam(r.seller ?? "", r.name) && { supplier: r.seller }, ...((c) => c.length && { check: c.join("; ") })([andereNaam(r.seller ?? "", r.name) && "the account is not in the name of this supplier", r.meer && "this invoice names more than one account", (verlies(r.ref) || verlies(r.name)) && "banks do not accept some letters: name or reference is shortened"].filter(Boolean)) })), left_out: out, note: "Nothing has been paid. Show this list to the person and let them compare the account numbers with the invoices, above all for a new supplier and where the list says check. They upload the file to their online bank (batch payment or file upload) and approve it there." });
     }
   },
   {

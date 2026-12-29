@@ -6,3 +6,6 @@ package-lock.json
 .gitignore
 .mcpbignore
 *.mcpb
+plugin
+scripts
+gemini-extension.json

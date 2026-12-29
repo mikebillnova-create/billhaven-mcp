@@ -25,9 +25,9 @@ export function pdfXml(bytes) {
   return out;
 }
 
-/** Files and folders (one level) -> the .xml and .pdf files in them. */
-export function list(paths) {
-  const all = paths.flatMap((x) => { const p = realpathSync(path(x)); return statSync(p).isDirectory() ? readdirSync(p, { withFileTypes: true }).filter((f) => f.isFile() && OK.includes(extname(f.name).toLowerCase())).map((f) => join(p, f.name)).sort() : [p]; });
+/** Files and folders (one level) -> the .xml and .pdf files in them. What a folder holds besides that goes into `skipped`. */
+export function list(paths, skipped = []) {
+  const all = paths.flatMap((x) => { const p = realpathSync(path(x)); return statSync(p).isDirectory() ? readdirSync(p).sort().map((f) => join(p, f)).filter((f) => { const s = statSync(f, { throwIfNoEntry: false }), ok = s?.isFile() && OK.includes(extname(f).toLowerCase()); if (!ok) skipped.push({ from: basename(f), why: s?.isDirectory() ? 'folder, not opened' : 'not an .xml or .pdf file' }); return ok; }) : [p]; });
   for (const p of all) if (!OK.includes(extname(p).toLowerCase())) throw new Error(`Not an invoice file: ${basename(p)}. Allowed: ${OK.join(' ')}`);
   return [...new Set(all)];
 }
@@ -36,6 +36,7 @@ export function list(paths) {
 export function readInvoice(p) {
   const file = basename(p); if (statSync(p).size > 2e7) return { file, problem: 'larger than 20 MB' };
   const bytes = new Uint8Array(readFileSync(p)), pdf = bytes[0] === 0x25 && bytes[1] === 0x50;
-  for (const x of pdf ? pdfXml(bytes) : [bytes]) try { return { file, invoice: eFactuur(decode(x)) }; } catch { /* another attachment */ }
+  const all = (pdf ? pdfXml(bytes) : [bytes]).flatMap((x) => { try { return [eFactuur(decode(x))]; } catch { return []; } }); // other attachments drop out
+  if (new Set(all.map((f) => [f.nr, f.cent, f.iban].join('|'))).size > 1) return { file, problem: 'two different invoices inside this PDF: pay these by hand' }; if (all.length) return { file, invoice: all[0] };
   return { file, problem: pdf ? 'no readable e-invoice inside this PDF: read it and give its details under payments' : 'not a readable e-invoice' };
 }

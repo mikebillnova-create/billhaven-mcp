@@ -28,11 +28,11 @@ export function betaalRijen(tekst) {
 // ---------------------------------------------------------------- e-factuur (XRechnung, ZUGFeRD/Factur-X, Peppol): UBL of CII
 /** XML -> boom zonder naamruimten: {n: naam, a: kenmerken, k: kinderen, t: tekst}. Verwijzingen naar buiten (DTD) worden geweigerd. */
 export function boom(xml) {
-  const ruw = String(xml).replace(/^\uFEFF/, ''), x = ruw.lastIndexOf('<!--') > ruw.lastIndexOf('-->') ? '<!--' : ruw.replace(/<!--[\s\S]*?-->/g, ''); if (/<!DOCTYPE|<!ENTITY/i.test(x)) throw new Error('xml');
+  const x = String(xml).replace(/^\uFEFF/, ''); if (/<!DOCTYPE|<!ENTITY/i.test(x)) throw new Error('xml');
   // Een opening zonder sluiting laat het zoeken hieronder bij elke '<' tot het eind lopen: 50 KB rommel kostte zo seconden.
   if ([['<!--', '-->'], ['<![CDATA[', ']]>'], ['<?', '?>']].some(([a, b]) => x.lastIndexOf(a) > x.lastIndexOf(b))) throw new Error('xml');
   const top = { n: '', a: '', k: [], t: '' }, pad = [top]; let na = 0;
-  for (const m of x.matchAll(/<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<(\/?)([^\s/<>]+)((?:"[^"]*"|'[^']*'|[^"'<>])*?)(\/?)>/g)) {
+  for (const m of x.matchAll(/<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<(\/?)([^\s/<>]+)((?:"[^"]*"|'[^']*'|[^"'<>])*?)(\/?)>/g)) {
     const nu = pad.at(-1); nu.t += ent(x.slice(na, m.index)); na = m.index + m[0].length;
     if (m[1] !== undefined) nu.t += m[1];
     else if (m[3]) {
@@ -47,6 +47,7 @@ const ent = (s) => s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(lt|gt|quot|apos|amp));/g
 const alle = (e, pad) => pad.split('/').reduce((l, n) => l.flatMap((y) => y.k.filter((k) => k.n === n)), e ? [e] : []);
 const een = (e, pad) => alle(e, pad)[0], tekst = (e, pad) => B.clip(een(e, pad)?.t, 300);
 const cent = (s) => (/^\s*-?\d+(\.\d+)?\s*$/.test(s) ? Math.round(Number(s) * 100) : NaN);
+const munt = (e) => /\bcurrencyID\s*=\s*["']\s*([^"'\s]+)/.exec(e?.a ?? '')?.[1] ?? '';
 const dag = (s) => (/^\d{8}$/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6)}` : /^\d{4}-\d\d-\d\d/.test(s) ? s.slice(0, 10) : '');
 const OVER = new Set(['1', '30', '31', '42', '57', '58', '97', 'ZZZ', '']); // overschrijving of niet nader bepaald; 59/49 = incasso, 48/54/55 = kaart
 /** E-factuur -> {nr, seller, name, iban, bic, cent, ccy, ref, due, date, code, soort: 'betaal' | 'incasso' | 'credit' | 'anders' | 'nul' | 'valuta', total}. Werpt 'xml' of 'factuur'. */
@@ -57,16 +58,18 @@ export function eFactuur(xml) {
     const m = M.find((y) => een(y, 'PayeePartyCreditorFinancialAccount/IBANID') && OVER.has(tekst(y, 'TypeCode'))) ?? M[0], som = een(S, 'SpecifiedTradeSettlementHeaderMonetarySummation');
     f = { nr: tekst(r, 'ExchangedDocument/ID'), type: tekst(r, 'ExchangedDocument/TypeCode'), date: dag(tekst(r, 'ExchangedDocument/IssueDateTime/DateTimeString')), seller: tekst(V, 'Name'), payee: tekst(S, 'PayeeTradeParty/Name'), acc: tekst(m, 'PayeePartyCreditorFinancialAccount/AccountName'),
       iban: tekst(m, 'PayeePartyCreditorFinancialAccount/IBANID') || tekst(m, 'PayeePartyCreditorFinancialAccount/ProprietaryID'), bic: tekst(m, 'PayeeSpecifiedCreditorFinancialInstitution/BICID'), code: tekst(m, 'TypeCode'),
-      ref: tekst(S, 'PaymentReference'), ccy: tekst(S, 'InvoiceCurrencyCode'), cent: cent(een(som, 'DuePayableAmount')?.t ?? ''), total: cent(een(som, 'GrandTotalAmount')?.t ?? ''), due: dag(alle(S, 'SpecifiedTradePaymentTerms/DueDateDateTime/DateTimeString').map((y) => y.t.trim())[0] ?? '') };
+      ref: tekst(S, 'PaymentReference'), ccy: tekst(S, 'InvoiceCurrencyCode'), munt: munt(een(som, 'DuePayableAmount')), codes: M.map((y) => tekst(y, 'TypeCode')), rek: M.map((y) => tekst(y, 'PayeePartyCreditorFinancialAccount/IBANID')), machtiging: tekst(S, 'SpecifiedTradePaymentTerms/DirectDebitMandateID'), cent: cent(een(som, 'DuePayableAmount')?.t ?? ''), total: cent(een(som, 'GrandTotalAmount')?.t ?? ''), due: dag(alle(S, 'SpecifiedTradePaymentTerms/DueDateDateTime/DateTimeString').map((y) => y.t.trim())[0] ?? '') };
   } else if (r.n === 'Invoice' || r.n === 'CreditNote') {
     const M = alle(r, 'PaymentMeans'), m = M.find((y) => een(y, 'PayeeFinancialAccount/ID') && OVER.has(tekst(y, 'PaymentMeansCode'))) ?? M[0], V = een(r, 'AccountingSupplierParty/Party'), som = een(r, 'LegalMonetaryTotal');
     f = { nr: tekst(r, 'ID'), type: r.n === 'CreditNote' ? '381' : tekst(r, 'InvoiceTypeCode'), date: dag(tekst(r, 'IssueDate')), seller: tekst(V, 'PartyLegalEntity/RegistrationName') || tekst(V, 'PartyName/Name'), payee: tekst(r, 'PayeeParty/PartyName/Name'), acc: tekst(m, 'PayeeFinancialAccount/Name'),
       iban: tekst(m, 'PayeeFinancialAccount/ID'), bic: tekst(m, 'PayeeFinancialAccount/FinancialInstitutionBranch/ID'), code: tekst(m, 'PaymentMeansCode'),
-      ref: tekst(m, 'PaymentID'), ccy: tekst(r, 'DocumentCurrencyCode'), cent: cent(een(som, 'PayableAmount')?.t ?? ''), total: cent(een(som, 'TaxInclusiveAmount')?.t ?? ''), due: dag(tekst(r, 'DueDate') || tekst(m, 'PaymentDueDate')) };
+      ref: tekst(m, 'PaymentID'), ccy: tekst(r, 'DocumentCurrencyCode'), munt: munt(een(som, 'PayableAmount')), codes: M.map((y) => tekst(y, 'PaymentMeansCode')), rek: M.map((y) => tekst(y, 'PayeeFinancialAccount/ID')), machtiging: M.map((y) => tekst(y, 'PaymentMandate/ID')).find(Boolean), cent: cent(een(som, 'PayableAmount')?.t ?? ''), total: cent(een(som, 'TaxInclusiveAmount')?.t ?? ''), due: dag(tekst(r, 'DueDate') || tekst(m, 'PaymentDueDate')) };
   } else throw new Error('factuur');
   if (!Number.isFinite(f.cent) || !f.ccy) throw new Error('factuur');
-  const soort = f.ccy !== 'EUR' ? 'valuta' : /^(381|396|532|83)$/.test(f.type) || f.cent < 0 ? 'credit' : f.cent === 0 ? 'nul' : /^(49|59)$/.test(f.code) ? 'incasso' : !OVER.has(f.code) ? 'anders' : 'betaal';
-  return { nr: f.nr, seller: f.seller, name: B.clip(f.acc || f.payee || f.seller, 70), iban: B.cleanIban(f.iban), bic: B.cleanIban(f.bic), cent: f.cent, ccy: f.ccy, ref: B.clip(f.ref || f.nr, 140), due: f.due, date: f.date, code: f.code, total: f.total, soort };
+  // Creditnotacodes: EN 16931, regel BR-CL-01. Een incasso naast een overschrijving telt als incasso, anders betaal je twee keer.
+  const incasso = f.machtiging || f.codes.some((c) => /^(49|59)$/.test(c));
+  const soort = f.ccy !== 'EUR' || (f.munt && f.munt !== 'EUR') ? 'valuta' : /^(81|83|261|262|296|308|381|396|420|458|502|503|532)$/.test(f.type) || f.cent < 0 ? 'credit' : f.cent === 0 ? 'nul' : incasso ? 'incasso' : !OVER.has(f.code) ? 'anders' : 'betaal';
+  return { nr: f.nr, seller: f.seller, name: B.clip(f.acc || f.payee || f.seller, 70), iban: B.cleanIban(f.iban), bic: B.cleanIban(f.bic), cent: f.cent, ccy: f.ccy, ref: B.clip(f.ref || f.nr, 140), due: f.due, date: f.date, code: f.code, total: f.total, soort, meer: new Set(f.rek.map(B.cleanIban).filter(Boolean)).size > 1 };
 }
 
 // ---------------------------------------------------------------- controle van de lijst
@@ -84,9 +87,11 @@ export function keur(rijen, eigen = '') {
 const NAAR = { ä: 'ae', ö: 'oe', ü: 'ue', Ä: 'Ae', Ö: 'Oe', Ü: 'Ue', ß: 'ss', æ: 'ae', Æ: 'Ae', ø: 'o', Ø: 'O', å: 'a', Å: 'A', ł: 'l', Ł: 'L', đ: 'd', Đ: 'D', ð: 'd', þ: 'th', œ: 'oe', Œ: 'Oe', ı: 'i', '&': '+', '’': "'", '‘': "'", '´': "'", '`': "'", '–': '-', '—': '-', _: '-', '€': 'EUR' };
 /** Alleen de tekens die elke SEPA-bank aanneemt; ä wordt ae, é wordt e. Een / aan het begin of eind en // mogen niet. */
 export const schoon = (s, n = 70) => B.clip([...String(s ?? '').normalize('NFC')].map((c) => NAAR[c] ?? c).join('').normalize('NFD').replace(/\p{M}/gu, '').replace(/[^A-Za-z0-9/\-?:().,'+ ]/g, ' ').replace(/\/{2,}/g, '/'), n).replace(/^[/ ]+|[/ ]+$/g, '');
-const VORM = /^(gmbh|mbh|ohg|ltd|llc|inc|vof|sarl|sas|srl|und|and|the|van|der|den|von)$/;
-/** Staat de rekening op een heel andere naam dan de leverancier? Eén gelijk woord is genoeg om het dezelfde te noemen. */
-export const andereNaam = (a, b) => { const w = (s) => (schoon(s, 300).toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter((y) => !VORM.test(y)), m = w(a), n = w(b); return m.length > 0 && n.length > 0 && !m.some((y) => n.includes(y)); };
+const VORM = /^(gmbh|mbh|ohg|kg|ag|ug|se|eg|ev|co|ltd|llc|inc|bv|nv|vof|sa|sarl|sas|srl|spa|und|and|the|van|der|den|de|von|en|et)$/;
+/** Staat de rekening op een andere naam dan de leverancier? Dezelfde als alle woorden van de kortste naam in de andere staan. */
+export const andereNaam = (a, b) => { const w = (s) => (schoon(s, 300).toLowerCase().replace(/\./g, '').match(/[a-z0-9]{2,}/g) ?? []).filter((y) => !VORM.test(y)), [m, n] = [w(a), w(b)].sort((x, y) => x.length - y.length); return !!a && !!b && schoon(a).toLowerCase() !== schoon(b).toLowerCase() && (!m.length || !m.every((y) => n.includes(y))); };
+/** Letters die geen enkele SEPA-bank aanneemt (Grieks, Cyrillisch): die vallen in het bestand weg. */
+export const verlies = (s) => [...String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '')].some((c) => /\p{L}/u.test(c) && !NAAR[c] && !/[A-Za-z]/.test(c));
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const geld = (c) => `${Math.floor(c / 100)}.${String(c % 100).padStart(2, '0')}`;
 /** Belgisch gestructureerd kenmerk (+++010/8068/17183+++) -> 12 cijfers, of ''. Laatste twee = eerste tien mod 97 (Febelfin §3.4). */

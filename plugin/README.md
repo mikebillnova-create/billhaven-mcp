@@ -15,7 +15,7 @@ You need Node.js 20 or newer. The server runs on your computer and makes no netw
 
 | Tool | What it does |
 | --- | --- |
-| `create_payment_qr` | Payment QR code (EPC069-12, GiroCode) as an image, plus two links |
+| `create_payment_qr` | Payment QR code (EPC069-12, GiroCode) as an image, plus two links (not for an open amount) |
 | `check_payment` | Checks an IBAN, an RF reference or the text of a scanned code |
 | `create_reference` | RF reference with check digits |
 | `match_payments` | Open invoices next to a bank file: paid, check or not found |
@@ -27,7 +27,7 @@ You need Node.js 20 or newer. The server runs on your computer and makes no netw
 - **Collected by us:** nothing. The server sends nothing to Haven Digital Ltd or anyone else.
 - **Use and storage:** it reads only the files whose path you or Claude give it, and keeps nothing after the answer. `make_payment_file` saves the file you asked for, on your computer.
 - **Shared with others:** the answer of a tool goes to Claude, like the rest of your conversation. `match_payments` returns only the matches; `read_bank_statement` returns names and account numbers. The two links from `create_payment_qr` hold the payment details behind the `#`, a part that browsers do not send to a server.
-- **How long:** we hold no data, so there is nothing to delete at our side.
+- **How long:** we hold no data, so there is nothing to delete on our side.
 - **Contact:** mike@havendigital.co.uk. Full text: https://billhaven.app/privacy/
 
 ## Licence

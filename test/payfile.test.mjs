@@ -10,7 +10,7 @@ put('a.xml', ubl('RE-1', 'Müller GmbH', DE, '119.00')); put('b.pdf', pdf(ubl('F
 test('payment file: a folder of invoices plus a loose payment, what may not be paid stays out, nothing is overwritten', () => {
   const to = path.join(dir, 'pay.xml'), r = call({ save_as: to, invoices: [inbox], payments: [{ name: 'Bakery Sun', iban: NL, amount: '28.50', reference: '2027-0042' }] }), s = r.structuredContent, xml = fs.readFileSync(to, 'utf8');
   assert.deepEqual([s.payments, s.total, s.list.map((x) => x.amount)], [3, '167.50', ['28.50', '119.00', '20.00']]);
-  assert.deepEqual(s.left_out.map((x) => [x.from, x.why.split(':')[0]]), [['c.xml', 'direct debit'], ['d.pdf', 'no readable e-invoice inside this PDF'], ['e.xml', 'same payment as a.xml'], ['own.xml', 'this is the account that pays']]);
+  assert.deepEqual(s.left_out.map((x) => [x.from, x.why.split(':')[0]]), [['notes.txt', 'not an .xml or .pdf file'], ['c.xml', 'direct debit'], ['d.pdf', 'no readable e-invoice inside this PDF'], ['e.xml', 'same payment as a.xml'], ['own.xml', 'this is the account that pays']]);
   assert.deepEqual(s.list.map((x) => x.supplier ?? ''), ['', '', '']);
   assert.match(xml, /<NbOfTxs>3<\/NbOfTxs><CtrlSum>167\.50</); assert.match(xml, /<Issr>BBA<\/Issr><\/Tp><Ref>010806817183</); assert.match(xml, /<Nm>Mueller GmbH</); assert.equal(fs.statSync(to).mode & 0o777, 0o600);
   assert.match(call({ save_as: to, payments: [{ name: 'x', iban: NL, amount: '1' }] }).content[0].text, /already exists/); assert.equal(fs.readFileSync(to, 'utf8'), xml);
@@ -28,4 +28,10 @@ test('payment file: an account in another name is pointed out, and a file made t
   const f = path.join(dir, 'other.xml'); fs.writeFileSync(f, ubl('T-9', 'Deutsche Telekom', DE, '10.00').replace(`<cbc:ID>${DE}</cbc:ID>`, `<cbc:ID>${DE}</cbc:ID><cbc:Name>J. Doe</cbc:Name>`));
   const s = call({ save_as: path.join(dir, 'other-pay.xml'), invoices: [f] }).structuredContent; assert.deepEqual([s.list[0].name, s.list[0].supplier, /not in the name/.test(s.list[0].check)], ['J. Doe', 'Deutsche Telekom', true]);
   for (const x of ['stream\n', '<</Type/EmbeddedFile>>stream\n', ' obj<</EmbeddedFile>>stream\n<a>endstream ']) { const t = performance.now(); pdfXml(Buffer.from('%PDF ' + x.repeat(3e6 / x.length))); assert.ok(performance.now() - t < 1500, x + Math.round(performance.now() - t)); }
+});
+test('payment file: links in a folder count, two invoices in one PDF and an impossible date are refused, the list shows what the file says', () => {
+  const box = path.join(dir, 'box'); fs.mkdirSync(box); fs.symlinkSync(path.join(inbox, 'a.xml'), path.join(box, 'link.xml')); fs.writeFileSync(path.join(box, 'two.pdf'), Buffer.concat([pdf(ubl('A', 'Müller GmbH', DE, '10.00')), pdf(ubl('B', 'Müller GmbH', BE, '999.00'))])); fs.mkdirSync(path.join(box, 'sub'));
+  const s = call({ save_as: path.join(dir, 'box.xml'), invoices: [box], payments: [{ name: 'Shop', iban: NL, amount: '1.00', reference: 'Счёт-17' }] }).structuredContent;
+  assert.deepEqual(s.left_out.map((x) => [x.from, x.why.slice(0, 22)]), [['sub', 'folder, not opened'], ['two.pdf', 'two different invoices']]); assert.deepEqual(s.list.map((x) => x.reference), ['-17', 'RE-1']); assert.match(s.list[0].check, /some letters/);
+  assert.match(call({ save_as: path.join(dir, 'd.xml'), payments: [{ name: 'x', iban: NL, amount: '1.00' }], date: '2027-02-30' }).content[0].text, /today or later/);
 });
