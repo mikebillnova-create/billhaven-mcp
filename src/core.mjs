@@ -1,0 +1,301 @@
+// BillHaven core: payment QR codes, payment references and bank files. MIT licence.
+// Pure functions: no network, no DOM, no dependencies. The web app, the npm package and the MCP server all use this one file.
+
+// ---------------------------------------------------------------- amounts (always in cents)
+/** "1.234,56", "1,234.56", "12,5", "12" -> cents. null when it is not an amount. */
+export function parseAmount(s) {
+  const t = String(s ?? '').replace(/[€\s\u00a0']|EUR/gi, '');
+  if (!/^\d[\d.,]*$/.test(t)) return null;
+  const dot = t.lastIndexOf('.'), comma = t.lastIndexOf(','), dec = Math.max(dot, comma);
+  let whole = t, rest = '';
+  if (dec >= 0) {
+    const after = t.slice(dec + 1), both = dot >= 0 && comma >= 0;
+    // "1.234" is a thousand; "1.23" and "1.2" are decimals
+    if (after.length <= 2 || (both && after.length !== 3)) { whole = t.slice(0, dec); rest = after; }
+    if (rest.length > 2) return null;
+  }
+  const groups = whole.split(/[.,]/);
+  if (groups.length > 1 && !(groups[0].length >= 1 && groups[0].length <= 3 && groups.slice(1).every((g) => g.length === 3))) return null;
+  const cent = Number(groups.join('') || '0') * 100 + Number((rest + '00').slice(0, 2));
+  return Number.isSafeInteger(cent) && cent >= 1 && cent <= 99_999_999_999 ? cent : null;
+}
+export const formatAmount = (cent, lang = 'en') =>
+  new Intl.NumberFormat({ en: 'en-IE', nl: 'nl-NL', de: 'de-DE' }[lang] || lang, { style: 'currency', currency: 'EUR' }).format(cent / 100);
+/** Bank files write amounts with a sign: "-12,50", "12,50-", "(12.50)", "+12,50". */
+const signed = (s) => { const t = String(s ?? '').trim(); const neg = /^[-−(]|-$/.test(t); const c = parseAmount(t.replace(/^[+\-−(]+|[)\-]+$/g, '')); return c === null ? null : neg ? -c : c; };
+
+// ---------------------------------------------------------------- IBAN and payment reference
+export const cleanIban = (s) => String(s ?? '').replace(/[\s.-]/g, '').toUpperCase();
+export const prettyIban = (s) => cleanIban(s).replace(/(.{4})(?=.)/g, '$1 ');
+const mod97 = (s) => {
+  let r = 0;
+  for (const c of s) { const v = parseInt(c, 36); r = (v > 9 ? r * 100 + v : r * 10 + v) % 97; }
+  return r;
+};
+// Lengths from the IBAN registry, SEPA countries only: a payment QR to a country outside SEPA works nowhere.
+export const SEPA = { AD: 24, AL: 28, AT: 20, BE: 16, BG: 22, CH: 21, CY: 28, CZ: 24, DE: 22, DK: 18, EE: 20, ES: 24, FI: 18, FR: 27, GB: 22, GI: 23, GR: 27, HR: 21, HU: 28, IE: 22, IS: 26, IT: 27, LI: 21, LT: 20, LU: 20, LV: 21, MC: 27, MD: 24, ME: 22, MK: 19, MT: 31, NL: 18, NO: 15, PL: 28, PT: 25, RO: 24, RS: 22, SE: 24, SI: 19, SK: 24, SM: 27, VA: 22 };
+/** 'ok' | 'empty' | 'format' | 'country' | 'length' | 'checksum' */
+export function checkIban(s) {
+  const i = cleanIban(s);
+  if (!i) return 'empty';
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]+$/.test(i)) return 'format';
+  const len = SEPA[i.slice(0, 2)];
+  if (!len) return 'country';
+  if (i.length !== len) return 'length';
+  return mod97(i.slice(4) + i.slice(0, 4)) === 1 ? 'ok' : 'checksum';
+}
+/** ISO 11649 creditor reference (RF + 2 check digits), so a typing mistake never matches by accident. */
+export function makeRf(core) {
+  const k = String(core).toUpperCase();
+  return `RF${String(98 - mod97(k + 'RF00')).padStart(2, '0')}${k}`;
+}
+export function validRf(ref) {
+  const r = String(ref ?? '').replace(/[\s.-]/g, '').toUpperCase();
+  return /^RF\d{2}[0-9A-Z]{1,21}$/.test(r) && mod97(r.slice(4) + r.slice(0, 4)) === 1;
+}
+export const prettyRf = (r) => r.replace(/(.{4})(?=.)/g, '$1 ');
+export function randomRf(random = globalThis.crypto) {
+  return makeRf([...random.getRandomValues(new Uint8Array(12))].map((x) => x % 10).join(''));
+}
+/** Every valid RF reference with 12 digits in free text, also when a bank put spaces in it. */
+export function findRf(text) {
+  const out = [];
+  for (const m of String(text ?? '').toUpperCase().matchAll(/R\s?F((?:[ .\-/]?\d){14})(?!\d)/g)) {
+    const r = 'RF' + m[1].replace(/\D/g, '');
+    if (validRf(r) && !out.includes(r)) out.push(r);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- payment QR (EPC069-12, also known as GiroCode)
+export const clip = (s, n) => String(s ?? '').replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, n);
+/** {name, iban, cent, ref} -> the text that goes into the QR code. Check the fields first (checkIban, parseAmount). */
+export function epc(b) {
+  // An RF reference belongs in the structured field, but more bank apps take over the free text field.
+  const lines = ['BCD', '002', '1', 'SCT', '', b.name, b.iban, `EUR${Math.floor(b.cent / 100)}.${String(b.cent % 100).padStart(2, '0')}`, '', '', b.ref || ''];
+  while (lines.at(-1) === '') lines.pop();
+  const p = lines.join('\n');
+  if (new TextEncoder().encode(p).length > 331) throw new Error('too_long');
+  return p;
+}
+export function parseEpc(payload) {
+  const r = String(payload ?? '').replace(/\r\n?/g, '\n').split('\n').map((x) => x.trim());
+  if (r[0] !== 'BCD' || r[3] !== 'SCT') return null;
+  const m = /^EUR(\d+(?:\.\d{1,2})?)$/.exec(r[7] || '');
+  return { name: r[5] || '', iban: cleanIban(r[6]), cent: m ? Math.round(Number(m[1]) * 100) : null, ref: r[9] || r[10] || '' };
+}
+
+// ---------------------------------------------------------------- reading pasted invoice text
+/** Finds IBAN, amount, name, reference and due date in pasted invoice text. Anything uncertain stays empty. */
+export function readText(text) {
+  const t = String(text ?? '').replace(/\u00a0/g, ' ');
+  const e = parseEpc(t.trim());
+  if (e) return e;
+  const out = { iban: '', cent: null, name: '', ref: '', due: '' };
+  for (const m of t.toUpperCase().matchAll(/\b[A-Z]{2}\d{2}(?:[ .-]?[A-Z0-9]){11,30}/g)) {
+    const len = SEPA[m[0].slice(0, 2)], i = len && cleanIban(m[0]).slice(0, len);
+    if (i && checkIban(i) === 'ok') { out.iban = i; break; }
+  }
+  const lines = t.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  const amounts = (r) => [...r.matchAll(/(?<![\d.,:/-])\d{1,3}(?:[., ]\d{3})*[.,]\d{2}(?![\d.,-]|\s?%)/g)].map((m) => parseAmount(m[0])).filter(Boolean);
+  const total = lines.filter((r) => /te betalen|totaal|to pay|amount due|balance due|total|zahlbetrag|gesamt|rechnungsbetrag|zu zahlen/i.test(r) && !/subtot|excl|netto|zwischen/i.test(r)).flatMap(amounts);
+  const all = lines.flatMap(amounts);
+  out.cent = total.length ? Math.max(...total) : new Set(all).size === 1 ? all[0] : null;
+  const field = (re) => { for (const r of lines) { const m = re.exec(r); if (m && m[1].trim()) return m[1].trim(); } return ''; };
+  out.name = clip(field(/^(?:t\.?n\.?v\.?|ten name van|naam(?: ontvanger| begunstigde)?|begunstigde|account (?:holder|name)|beneficiary|payee|empfänger|kontoinhaber|zahlungsempfänger)\s*[:.]?\s+(.+)$/i), 70);
+  out.ref = clip(field(/(?:betalingskenmerk|kenmerk|factuurnummer|factuurnr\.?|invoice (?:number|no\.?|#)|reference|payment ref(?:erence)?|verwendungszweck|rechnungsnummer|rechnungs-?nr\.?)\s*[:#]?\s*([A-Z0-9][A-Z0-9 ./-]{1,50})/i), 140);
+  const d = /(?:vervaldatum|uiterlijk|te betalen v[oó]+r|due(?: date)?|pay by|fällig(?: am)?|zahlbar bis)\D{0,12}(\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}[./-]\d{4})/i.exec(t);
+  if (d) out.due = isoDate(d[1]);
+  return out;
+}
+/** dd-mm-yyyy, dd.mm.yyyy, dd/mm/yyyy or yyyy-mm-dd -> yyyy-mm-dd; '' for an impossible date. */
+export function isoDate(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s) || (() => { const k = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/.exec(String(s).trim()); return k && [0, k[3], k[2].padStart(2, '0'), k[1].padStart(2, '0')]; })();
+  if (!m) return '';
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3] ? `${m[1]}-${m[2]}-${m[3]}` : '';
+}
+/** Bank dates also come as 20261228, 28.12.26 and "2026-12-28 10:33:12". Unknown forms stay as they are. */
+function bankDate(s) {
+  const t = String(s ?? '').trim().split(/[ T]/)[0];
+  const k = /^(\d{4})(\d{2})(\d{2})$/.exec(t), j = /^(\d{1,2}[./-]\d{1,2}[./-])(\d{2})$/.exec(t);
+  return isoDate(k ? `${k[1]}-${k[2]}-${k[3]}` : j ? `${j[1]}20${j[2]}` : t) || t;
+}
+
+// ---------------------------------------------------------------- bank file: CSV
+/** CSV rows with quotes and line breaks inside quotes. Without `sep` the first line decides. */
+export function parseCsv(text, sep) {
+  const t = String(text).replace(/^\ufeff/, '');
+  if (!sep) { const head = t.split(/\r?\n/, 1)[0]; sep = [';', ',', '\t'].map((s) => [head.split(s).length, s]).sort((a, b) => b[0] - a[0])[0][1]; }
+  const rows = [[]]; let cell = '', q = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (q) { if (c === '"') { if (t[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+    else if (c === '"' && !cell) q = true;
+    else if (c === sep) { rows.at(-1).push(cell); cell = ''; }
+    else if (c === '\n') { rows.at(-1).push(cell.replace(/\r$/, '')); cell = ''; rows.push([]); }
+    else cell += c;
+  }
+  rows.at(-1).push(cell.replace(/\r$/, ''));
+  return rows.filter((r) => r.some((x) => x.trim()));
+}
+const NUMBER = /^[+\-−(]?\s?\d[\d.,' ]*[)-]?(\s?EUR|\s?€)?$/;
+const OUT = /^(af|afschrijving(en)?|debet|debit|d|s|soll|dbit|out|lastschrift)$/i;
+/** Column numbers when this row is the heading of a bank export, else null. The rows below must have a number in the amount column. */
+function heading(rows, at) {
+  const head = rows[at].map((k) => k.trim().toLowerCase()), find = (re) => head.findIndex((k) => re.test(k));
+  if (head.length < 2) return null;
+  let amount = find(/^(bedrag|amount|betrag|transactiebedrag|montant|importe|importo|umsatz(?!typ|art|anz))/);
+  if (amount < 0) amount = find(/bedrag|amount|betrag/);
+  const c = {
+    amount, credit: find(/^(credit|crédit|haben|gutschrift|bijschrijving|paid in|money in)\b(?!.*debit)/), debit: find(/^(debit|débit|debet|soll|belastung|afschrijving|paid out|money out)\b(?!.*credit)/),
+    dir: find(/af ?\/? ?bij|debit ?\/? ?credit|credit ?\/? ?deb[ie]t|soll ?\/ ?haben|^dc$|direction/), date: find(/datum|date|buchung(stag)?$/), state: find(/^(status|state|info)$/), ccy: head.flatMap((k, i) => (/^(currency|valuta|valutacode|munt|muntsoort|devise|devies|w.{1,2}hrung)$/.test(k) ? [i] : [])),
+  };
+  const cols = c.amount >= 0 ? [c.amount] : c.credit >= 0 ? [c.credit, c.debit].filter((i) => i >= 0) : [];
+  return cols.length && rows.slice(at + 1, at + 6).some((r) => cols.some((i) => NUMBER.test((r[i] || '').trim()))) ? c : null;
+}
+// Three Dutch exports have no heading. The balance or the direction column proves that we read the right column.
+function headless(rows) {
+  const r = rows[0], cents = (s) => Math.round(Number(String(s).replace(/\.(?=\d{3}\b)/g, '').replace(',', '.')) * 100);
+  if (r.length >= 7 && /^(debet|credit)$/i.test(r[3]) && NUMBER.test(r[2])) return { amount: 2, dir: 3, date: 0 }; // Triodos
+  if (r.length >= 17 && /^[A-Z]{3}$/.test(r[7]) && /^[A-Z]{3}$/.test(r[9]) && NUMBER.test(r[10])) return { amount: 10, date: 0, ccy: [9] }; // ASN, SNS
+  if (r.length >= 8 && /^[A-Z]{3}$/.test(r[1]) && /^\d{8}$/.test(r[2]) && cents(r[4]) - cents(r[3]) === cents(r[6])) return { amount: 6, date: 2, ccy: [1] }; // ABN AMRO (tab)
+  return null;
+}
+/** Every booking in a bank CSV: [{cent, text, date}], cent is negative for money out. Throws 'columns' when no amount column is recognised. */
+export function csvRows(text) {
+  let best = null;
+  for (const sep of [';', ',', '\t']) {
+    const rows = parseCsv(text, sep);
+    for (let i = 0; i < Math.min(rows.length, 40); i++) {
+      const c = heading(rows, i);
+      if (c) { if (!best || rows[i].length > best.width) best = { c, rows: rows.slice(i + 1), width: rows[i].length }; break; }
+    }
+    if (!best && rows.length) { const c = headless(rows); if (c) best = { c, rows, width: 0 }; }
+  }
+  if (!best) throw new Error('columns');
+  const { c, rows } = best, cell = (r, i) => (i >= 0 ? (r[i] || '').trim() : '');
+  return rows.flatMap((r) => {
+    let cent = c.amount >= 0 ? signed(cell(r, c.amount)) : null;
+    if (c.amount < 0) { const plus = signed(cell(r, c.credit)), min = signed(cell(r, c.debit)); cent = plus ? Math.abs(plus) : min ? -Math.abs(min) : null; }
+    if (cent !== null && OUT.test(cell(r, c.dir ?? -1))) cent = -Math.abs(cent);
+    // Not booked yet, refused, or another currency: never counts as a payment.
+    if (cent === null || /vorgemerkt|pending|revert|declined|failed|geweigerd|refus/i.test(cell(r, c.state ?? -1))) return [];
+    if ((c.ccy || []).some((i) => /^[A-Z]{3}$/.test(cell(r, i)) && cell(r, i) !== 'EUR')) return [];
+    return [{ cent, text: r.join(' ').replace(/\s+/g, ' ').trim(), date: bankDate(cell(r, c.date ?? -1)) }];
+  });
+}
+/** Bank CSV -> money received only. */
+export const readBankCsv = (text) => csvRows(text).filter((x) => x.cent > 0);
+
+// ---------------------------------------------------------------- bank file: CAMT.052 / 053 / 054 (ISO 20022)
+const ent = (s) => s.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d)).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+const tidy = (s) => ent(s).replace(/\s+/g, ' ').trim();
+const first = (x, re) => { const m = re.exec(x); return m ? tidy(m[1]) : ''; };
+const every = (x, re) => [...x.matchAll(re)].map((m) => tidy(m[1])).filter(Boolean);
+const part = (x, tag) => (new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(x) || [])[1] || '';
+/** {rows: [{date, value, cent, ccy, name, iban, text, ref, account, status}], accounts}. cent is negative for money out. Throws 'camt' for other files. */
+export function camtRows(xml) {
+  const x = String(xml).replace(/<!--[\s\S]*?-->/g, '').replace(/<(\/?)[A-Za-z0-9_]+:/g, '<$1');
+  if (!/<BkToCstmr(Stmt|AcctRpt|DbtCdtNtfctn)>/.test(x)) throw new Error('camt');
+  const rows = [], accounts = new Set();
+  for (const [, , st] of x.matchAll(/<(Stmt|Rpt|Ntfctn)>([\s\S]*?)<\/\1>/g)) {
+    const acc = part(st.split('<Ntry>')[0], 'Acct'), account = first(acc, /<IBAN>([^<]+)</) || first(acc, /<Othr>\s*<Id>([^<]+)</);
+    if (account) accounts.add(account);
+    for (const [, n] of st.matchAll(/<Ntry>([\s\S]*?)<\/Ntry>/g)) {
+      const head = n.split('<NtryDtls>')[0], date = (t) => first(part(head, t), /<(?:Dt|DtTm)>\s*([\d-]{10})/);
+      const reversal = /<RvslInd>\s*(true|1)\s*</.test(head), open = /PDNG|INFO/.test(part(head, 'Sts')), parts = [...n.matchAll(/<TxDtls>([\s\S]*?)<\/TxDtls>/g)].map((m) => m[1]);
+      const money = (s) => { const m = /<Amt Ccy="([A-Z]{3})">\s*([\d.]+)\s*</.exec(s); return m && { ccy: m[1], cent: Math.round(Number(m[2]) * 100) }; };
+      const whole = money(head); if (!whole) continue;
+      // Split a batch booking only when the parts add up to exactly the booked amount.
+      const each = parts.map(money), split = parts.length > 1 && each.every((b) => b && b.ccy === whole.ccy) && each.reduce((a, b) => a + b.cent, 0) === whole.cent;
+      (split ? parts : [parts.length === 1 ? parts[0] : n]).forEach((d, i) => {
+        const out = /<CdtDbtInd>\s*DBIT/.test(head), b = split ? each[i] : whole, other = part(d, out ? 'Cdtr' : 'Dbtr');
+        const text = [...every(d, /<Ustrd>([^<]*)</g), ...every(d, /<CdtrRefInf>[\s\S]*?<Ref>([^<]*)</g)];
+        rows.push({ date: date('BookgDt'), value: date('ValDt'), cent: out ? -b.cent : b.cent, ccy: b.ccy, name: first(other, /<Nm>([^<]+)</), iban: first(part(d, out ? 'CdtrAcct' : 'DbtrAcct'), /<IBAN>([^<]+)</),
+          text: text.join(' ') || first(n, /<AddtlNtryInf>([^<]*)</), ref: every(d, /<EndToEndId>([^<]*)</g).filter((r) => r !== 'NOTPROVIDED').join(' '), account, status: reversal ? 'reversal' : open ? 'pending' : '' });
+      });
+    }
+  }
+  return { rows, accounts: [...accounts] };
+}
+
+// ---------------------------------------------------------------- bank file: MT940 (SWIFT)
+/** Same result as camtRows. Reads :25: account, :60F: currency, :61: bookings and :86: descriptions. Throws 'mt940' for other files. */
+export function mt940Rows(text) {
+  const t = String(text).replace(/\r\n?/g, '\n');
+  if (!/^:?\s*:61:/m.test(t) && !/^:6[02][FM]:/m.test(t)) throw new Error('mt940');
+  const rows = [], accounts = new Set(); let account = '', ccy = 'EUR', row = null;
+  for (const [, tag, raw] of t.matchAll(/^:(\d{2}[A-Z]?):([\s\S]*?)(?=\n:\d{2}[A-Z]?:|\n-\}?|(?![\s\S]))/gm)) {
+    if (tag === '25') {
+      const line = raw.split('\n')[0].trim(), i = (/[A-Z]{2}\d{2}[A-Z0-9]{11,30}/.exec(line) || [''])[0].slice(0, SEPA[(/[A-Z]{2}(?=\d{2}[A-Z0-9]{11})/.exec(line) || [])[0]] || 34);
+      account = i || line.replace(/\s?[A-Z]{3}$/, ''); accounts.add(account); row = null;
+    }
+    else if (/^60[FM]$/.test(tag)) { ccy = (/^[CD]\d{6}([A-Z]{3})/.exec(raw) || [0, ccy])[1]; row = null; }
+    else if (tag === '61') {
+      const m = /^(\d{2})(\d{2})(\d{2})(\d{4})?(R?[CD])[A-Z]?(\d[\d ]*(?:,\d*)?)\s?[A-Z][A-Z0-9]{2,3}([^\n]*)/.exec(raw.trim());
+      if (!m) { row = null; continue; }
+      const value = `20${m[1]}-${m[2]}-${m[3]}`, plus = m[5] === 'C' || m[5] === 'RD', [heel, dec = ''] = m[6].replace(/ /g, '').split(',');
+      // The booking date has no year; around New Year it can fall in the year next to the value date.
+      let year = 2000 + +m[1]; if (m[4]) { const diff = +m[4].slice(0, 2) - +m[2]; year += diff > 6 ? -1 : diff < -6 ? 1 : 0; }
+      const cent = +heel * 100 + +(dec + '00').slice(0, 2);
+      row = { date: m[4] ? `${year}-${m[4].slice(0, 2)}-${m[4].slice(2)}` : value, value, cent: plus ? cent : -cent, ccy, name: '', iban: '', text: '', ref: m[7].split('//')[0].trim().replace(/^(NONREF|EREF\+?|PREF|MARF|KREF\+?)$/i, ''), account, status: m[5][0] === 'R' ? 'reversal' : '' };
+      rows.push(row);
+    } else if (tag === '86' && row) { Object.assign(row, mt86(raw, row.ref)); row = null; }
+  }
+  return { rows, accounts: [...accounts] };
+}
+/** The description line comes in three styles: /NAME/x/REMI/y (Dutch banks), ?20x?32y (German banks) or free text. */
+function mt86(raw, ref) {
+  let flat = raw.replace(/\n/g, '');
+  if (/^\d{3}.*>2\d/.test(flat)) flat = flat.replace(/>(\d\d)/g, '?$1'); // Triodos writes > instead of ?
+  const ibanIn = (s) => (s.toUpperCase().match(/\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/g) || []).find((i) => checkIban(i) === 'ok') || '';
+  if (/\?[23]\d/.test(flat)) {
+    const f = Object.fromEntries(flat.split('?').slice(1).map((s) => [s.slice(0, 2), s.slice(2)])), join = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => f[a + i] || '').join('');
+    const text = join(20, 29) + join(60, 63), sub = (k) => (new RegExp(`${k}\\+(.*?)(?=(?:EREF|KREF|MREF|CRED|DEBT|SVWZ|ABWA|IBAN|BIC)\\+|$)`).exec(text) || [])[1];
+    return { name: tidy((f[32] || '') + (f[33] || '')), iban: ibanIn(f[31] || '') || ibanIn(text), text: tidy(sub('SVWZ') ?? text), ref: tidy(sub('EREF') || ref).replace(/^NOTPROVIDED$/i, '') };
+  }
+  if (/\/(NAME|REMI|IBAN|EREF|CNTP)\//.test(flat)) {
+    const sub = (k) => (new RegExp(`/${k}/(.*?)(?=/(?:TRTP|TYPE|RTYP|CNTP|NAME|REMI|IBAN|BIC|EREF|MARF|CSID|ORDP|BENM|ID|ISDT|TRCD|PURP|ADDR|SVCL|SWOC|SWOD|ULTD|ULTC|ULTB|CRDTRREFTP|CRDTRREF|OCMT|PREF|KREF)/|$)`).exec(flat) || [])[1]?.replace(/\/+$/, '') || '';
+    const cntp = sub('CNTP').split('/');
+    return { name: tidy(sub('NAME') || cntp[2] || ''), iban: ibanIn(sub('IBAN') || cntp[0]) || ibanIn(flat), text: tidy(sub('REMI').replace(/^(USTD|STRD)\/\/|^STRD\/CUR\//, '')) || tidy(flat), ref: tidy(sub('EREF') || ref).replace(/^NOTPROVIDED$/i, '') };
+  }
+  return { iban: ibanIn(flat), text: tidy(raw.replace(/\n/g, ' ')) };
+}
+
+// ---------------------------------------------------------------- any bank file, and ticking off
+/** Bytes -> text. Bank CSVs are often Windows-1252; reading those as UTF-8 breaks names. */
+export function decode(bytes) {
+  if (typeof bytes === 'string') return bytes;
+  const own = /encoding=["']([\w-]+)/i.exec(new TextDecoder('latin1').decode(bytes.subarray(0, 120)));
+  if (own) try { return new TextDecoder(own[1]).decode(bytes); } catch { /* unknown name */ }
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return new TextDecoder('windows-1252').decode(bytes); }
+}
+const received = (rows) => rows.filter((r) => r.cent > 0 && r.ccy === 'EUR' && !r.status).map((r) => ({ cent: r.cent, text: [r.name, r.iban, r.text, r.ref].filter(Boolean).join(' '), date: r.date || r.value }));
+/** CAMT -> booked money received in EUR: [{cent, text, date}]. */
+export const readCamt = (xml) => received(camtRows(xml).rows);
+/** CAMT or MT940 (text or bytes) -> {format, rows, accounts} with name, account and description per booking. Throws 'format' for other files. */
+export function statementRows(input) {
+  const text = decode(input);
+  for (const [format, read] of [['camt', camtRows], ['mt940', mt940Rows]]) { try { return { format, ...read(text) }; } catch { /* next format */ } }
+  throw new Error('format');
+}
+/** Any bank file (text or bytes) -> {format, count, credits}. count = all bookings read, credits = money received. Throws 'columns' when unreadable. */
+export function readBankFile(input) {
+  const text = decode(input);
+  try { const { format, rows } = statementRows(text); return { format, count: rows.length, credits: received(rows) }; } catch { /* then it should be a CSV */ }
+  const rows = csvRows(text);
+  return { format: 'csv', count: rows.length, credits: rows.filter((r) => r.cent > 0) };
+}
+/** Ticks off open invoices [{id, ref, cent}]. Reference and amount = 'paid'; reference with another amount = 'check'; only the same amount = 'maybe'. */
+export function match(open, credits) {
+  const out = [], flat = (s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  for (const b of open) {
+    const rf = validRf(b.ref) ? flat(b.ref) : '';
+    const hits = credits.filter((c) => (rf ? findRf(c.text).includes(rf) || flat(c.text).includes(rf) : b.ref && flat(b.ref).length >= 5 && flat(c.text).includes(flat(b.ref))));
+    const sum = hits.reduce((a, c) => a + c.cent, 0);
+    if (hits.length) out.push({ id: b.id, status: sum === b.cent ? 'paid' : 'check', got: sum, date: hits.at(-1).date });
+    else if (credits.some((c) => c.cent === b.cent)) out.push({ id: b.id, status: 'maybe', got: b.cent, date: '' });
+  }
+  return out;
+}
