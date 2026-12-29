@@ -1,0 +1,5 @@
+"TransferWise ID",Date,"Date Time",Amount,Currency,Description,"Payment Reference","Running Balance","Exchange From","Exchange To","Exchange Rate","Payer Name","Payee Name","Payee Account Number",Merchant,"Card Last Four Digits","Card Holder Full Name",Attachment,Note,"Total fees","Exchange To Amount","Transaction Type","Transaction Details Type"
+CARD-3000000003,04-06-2026,"04-06-2026 11:00:00.500",-2172.80,CZK,"Platba kartou ve výši 2 172,80 CZK vystavená Dekujeme, Rohlik.cz Prague 8",,28805.04,,,,,,,"Dekujeme, Rohlik.cz Prague 8",7246,"Jana Nováková",,,0.00,,DEBIT,CARD
+TRANSFER-2000000002,03-06-2026,"03-06-2026 10:00:00.101",-20000.00,CZK,"Peníze poslané Vzorová firma s.r.o. (fee: 22,16 CZK)",,30977.84,,,,,"Vzorová firma s.r.o.","CZ65 0800 0000 1920 0014 5399",,,,,"Faktura 2026001",22.16,,DEBIT,TRANSFER
+FEE-TRANSFER-2000000002,03-06-2026,"03-06-2026 10:00:00.100",-22.16,CZK,"Wise Charges for: TRANSFER-2000000002",,50977.84,,,,,Wise,,,,,,,0,,DEBIT,TRANSFER
+BALANCE-1000000001,02-06-2026,"02-06-2026 09:00:00.100",50000.00,CZK,"Převedeno 2 439,02 USD na 50 000,00 CZK",,51000.00,USD,CZK,20.50000,,,,,,,,,0.00,50000.00,CREDIT,CONVERSION

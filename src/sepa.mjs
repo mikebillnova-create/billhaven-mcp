@@ -70,7 +70,8 @@ export function eFactuur(xml, r = boom(xml)) {
   if (!Number.isFinite(f.cent) || !f.ccy) throw new Error('factuur');
   // Creditnotacodes: EN 16931, regel BR-CL-01. Een incasso naast een overschrijving telt als incasso, anders betaal je twee keer.
   const incasso = f.machtiging || f.codes.some((c) => /^(49|59)$/.test(c));
-  const soort = f.ccy !== 'EUR' || (f.munt && f.munt !== 'EUR') ? 'valuta' : /^(81|83|261|262|296|308|381|396|420|458|502|503|532)$/.test(f.type) || f.cent < 0 ? 'credit' : f.cent === 0 ? 'nul' : incasso ? 'incasso' : !OVER.has(f.code) ? 'anders' : 'betaal';
+  // First whether there is anything to pay, then the currency: a credit note in dollars is still a credit note.
+  const soort = /^(81|83|261|262|296|308|381|396|420|458|502|503|532)$/.test(f.type) || f.cent < 0 ? 'credit' : f.cent === 0 ? 'nul' : incasso ? 'incasso' : f.ccy !== 'EUR' || (f.munt && f.munt !== 'EUR') ? 'valuta' : !OVER.has(f.code) ? 'anders' : 'betaal';
   return { nr: f.nr, seller: f.seller, name: B.clip(f.acc || f.payee || f.seller, 70), iban: B.cleanIban(f.iban), bic: B.cleanIban(f.bic), cent: f.cent, ccy: f.ccy, ref: B.clip(f.ref || f.nr, 140), due: f.due, date: f.date, code: f.code, total: f.total, soort, meer: new Set(f.rek.map(B.cleanIban).filter(Boolean)).size > 1 };
 }
 

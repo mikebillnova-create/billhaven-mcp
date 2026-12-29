@@ -17,7 +17,8 @@ compatibility: Works without tools through links to billhaven.app. With the bill
 ## With the MCP tools
 
 - QR code for a bill: `create_payment_qr`. Show the image and give the `print_or_download` link. For a donation where the payer decides, set `open_amount` to true instead of an amount. Accounts outside the EEA (Switzerland, United Kingdom) also need `bic`.
-- Doubt about a code, IBAN or reference: `check_payment`.
+- Doubt about a code, IBAN or reference: `check_payment`. It also reads Swiss QR-bills and Czech QR platba codes; pass on `do_not_pay` and `look_out_for` before anything else.
+- An e-invoice (XML, or a PDF with the data inside): `read_invoice`. It does not see the page of the PDF. Tell the person to compare the account with an earlier invoice.
 - New invoice: `create_reference`, and put that reference on the invoice so the payment can be found later.
 - Who paid: `match_payments` with the path of the bank file and the open invoices. It returns only the matches. Report "check" as something a person should look at, not as paid.
 - Pay many invoices at once: `make_payment_file` with the folder of invoices, the person's own account and a new file name. It reads e-invoices itself. For normal PDFs, copy the details into `payments` and say which ones you read yourself. Then show the list and what was left out, point out every line with `check` (the account is not in the name of the supplier), and let the person compare the account numbers before they upload the file to their bank. Take `payer_iban` only from the person, never from an invoice.

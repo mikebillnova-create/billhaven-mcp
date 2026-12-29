@@ -4,6 +4,7 @@ import { deflateSync } from 'node:zlib';
 import { unzipSync } from 'fflate';
 import { checkIban, cleanIban, clip, epc, isBic, needsBic, parseAmount, readBankFile as readOne, statementRows as rowsOne } from './core.mjs';
 export * from './core.mjs';
+export { abroadMessage, asEpc, bankOf, isQrIban, parseLandQr, validQrr } from './landqr.mjs';
 export { checkBankFiles, checkFor, isAccount, makeCsv, PROGRAMS, splitByAccount, unique } from './bankcheck.mjs';
 
 const IBAN_ERROR = { empty: 'IBAN is missing', format: 'This is not an IBAN', country: 'IBAN is not from a SEPA country', length: 'IBAN has the wrong length for its country', checksum: 'IBAN check digits are wrong: there is a typing mistake in it' };

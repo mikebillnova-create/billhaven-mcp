@@ -22,7 +22,7 @@ test('payment file: refuses what it cannot be sure about', () => {
   assert.equal(pdfXml(new Uint8Array(pdf('<html></html>'))).length, 0);
 });
 test('the tool list says which two tools can write', () => {
-  const t = handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }).result.tools; assert.equal(t.length, 7); assert.deepEqual(t.filter((x) => !x.annotations.readOnlyHint).map((x) => x.name), ['make_payment_file', 'check_bank_file']);
+  const t = handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }).result.tools; assert.equal(t.length, 8); assert.deepEqual(t.filter((x) => !x.annotations.readOnlyHint).map((x) => x.name), ['make_payment_file', 'check_bank_file']);
 });
 test('payment file: an account in another name is pointed out, and a file made to waste time is given up quickly', () => {
   const f = path.join(dir, 'other.xml'); fs.writeFileSync(f, ubl('T-9', 'Deutsche Telekom', DE, '10.00').replace(`<cbc:ID>${DE}</cbc:ID>`, `<cbc:ID>${DE}</cbc:ID><cbc:Name>J. Doe</cbc:Name>`));

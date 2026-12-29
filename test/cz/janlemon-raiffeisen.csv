@@ -1,0 +1,3 @@
+Datum provedení;Datum zaúčtování;Číslo účtu;Název účtu;Kategorie transakce;Číslo protiúčtu;Název protiúčtu;Typ transakce;Zpráva;Poznámka;VS;KS;SS;Zaúčtovaná částka;Měna účtu;Původní částka;Původní měna;Poplatky;Id transakce;Vlastní poznámka;Název obchodníka;Město
+"08.06.2026";"08.06.2026 14:23";"7614519001/5500";"Jan Test";"Platba";"1448367016/3030";"Nikola Z.";"Příchozí úhrada";"";"";"";"";"";"20000";"CZK";"";"";"0";"9071506574";"";"";""
+"03.06.2026";"03.06.2026 06:36";"7614519001/5500";"Jan Test";"Výběr";"516872XXXXXX8556";"";"Výběr hotovosti";"CSOB 4134; Praha 8; CZE";"";"";"1178";"";"-1000";"CZK";"";"";"0";"9065635005";"";"ATM";"Praha"

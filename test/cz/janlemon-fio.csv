@@ -1,0 +1,8 @@
+"Výpis č. 1/2025 z účtu ""1234567890/2010"""
+"Majitel účtu: Test, Jan, Ulice 1, Praha, 11000, Česká republika"
+"Období: 01.10.2025 - 31.10.2025"
+"Počáteční stav účtu k 01.10.2025: 1000,00 CZK"
+
+"ID operace";"Datum";"Objem";"Měna";"Protiúčet";"Název protiúčtu";"Kód banky";"Název banky";"KS";"VS";"SS";"Poznámka";"Zpráva pro příjemce";"Typ";"Provedl";"Upřesnění";"Poznámka";"BIC";"ID pokynu"
+"111";"15.10.2025";"5000";"CZK";"68536004";"Ezpada s.r.o.";"2700";"UniCredit";"";"20250009";"";"Najem";"VS/0020250009";"Bezhotovostní příjem";"";"";"";"";"222"
+"333";"20.10.2025";"-3000";"CZK";"1112003411";"";"0710";"ČNB";"0558";"9407153030";"";"VZP";"";"Bezhotovostní platba";"";"";"";"";"444"

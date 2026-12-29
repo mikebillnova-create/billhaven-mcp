@@ -1,6 +1,6 @@
 // Checks a bank file before it goes into an accounting program: which accounts, do the balances add up, which booking is odd, and will that program take it.
 // Pure functions: no network, no DOM. MIT licence. The web page and the check_bank_file tool use this one file.
-import { decode, camtRows, mt940Rows, csvTable, cleanIban } from './core.mjs';
+import { READERS, decode, camtRows, mt940Rows, csvTable, cleanIban } from './core.mjs';
 
 /** What each program says about bank files, read on 29 December 2026 on the page in `src`. takes = formats; one = one account per import; camt = the kinds of CAMT it names; nl = MT940 from Dutch banks only. */
 export const PROGRAMS = {
@@ -58,7 +58,7 @@ function fromBalances(rows) {
 }
 function read(input) {
   const text = decode(input);
-  for (const [format, f] of [['camt', camtRows], ['mt940', mt940Rows]]) { let r; try { r = f(text); } catch { continue; } return { format, gaps: [], named: true, ...r }; }
+  for (const [format, f] of READERS) { let r; try { r = f(text); } catch { continue; } return { format, gaps: [], named: true, ...r }; }
   const c = csvTable(text); return { format: 'csv', version: 'CSV', cut: false, ...c, ...fromBalances(c.rows) };
 }
 /** The closing balance of one statement is the opening balance of the next. Statements of one day can be listed in either order. */

@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { checkBankFiles, checkFor, checkIban, isAccount, unique, cleanIban, createPayment, csvTable, decode, makeCsv, makeRf, match, parseAmount, parseEpc, parts, prettyIban, prettyRf, PROGRAMS, qrPng, randomRf, readBankFile, splitByAccount, statementRows, validRf } from './index.mjs';
 import { list, path, readInvoice } from './invoices.mjs';
+import { abroadMessage, parseLandQr } from './landqr.mjs';
 import { andereNaam, keur, verlies, pain001, schoon, totaal, werkdag } from './sepa.mjs';
 
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
@@ -28,7 +29,7 @@ const WHYNOT = {
   format: 'does not take this format', erp15: 'reads MT940 from version 16. Version 15 needs the CSV', one: 'puts one file on one account: make a file per account', ccy: 'does not take a file with another currency than the euro', rabo: 'takes only CAMT.053 from Rabobank',
   columns: 'takes CSV, but only with columns it knows, and this tool cannot tell if it knows these. The file from save_in has the columns it asks for', only053: 'names only CAMT.053, and this is another kind of CAMT file: download CAMT.053 at the bank', no054: 'names CAMT.052 and CAMT.053, and this is another kind of CAMT file: download CAMT.053 at the bank', mt942: 'names MT940, and this is an interim report (MT942) without an opening and closing balance: download MT940 or CAMT.053 at the bank', nlmaybe: 'takes MT940 only from Dutch banks, and this file does not say from which country the bank is', nlbank: 'takes MT940 only from Dutch banks: download CAMT.053 at the bank',
   empty: 'skips bookings without a name or a description. The CSV fills those in', oldmanager: 'stopped on empty details until version 26.4.13: update it first', rows: 'takes a limited number of rows at a time: the CSV is split', long: 'advises one month or one quarter at a time' };
-const EXT = ['.xml', '.zip', '.csv', '.txt', '.sta', '.swi', '.940', '.mt940', '.053', '.c53', '.tab'];
+const EXT = ['.xml', '.zip', '.csv', '.txt', '.sta', '.swi', '.940', '.gpc', '.abo', '.mt940', '.053', '.c53', '.tab'];
 /** Only bank files: a tool argument may come from text the model read somewhere, so it must not open just any file. */
 function bankFile(path) {
   const p = realpathSync(resolve(String(path ?? '').replace(/^~(?=\/)/, homedir())));
@@ -37,6 +38,11 @@ function bankFile(path) {
   return new Uint8Array(readFileSync(p));
 }
 const link = (path, b) => `https://billhaven.app${path}` + new URLSearchParams({ name: b.name, iban: b.iban, ...(b.cent && { amount: euro(b.cent) }), ...(b.reference && { ref: b.reference }) }).toString().replace(/\+/g, '%20');
+
+const WHY = { incasso: 'direct debit: the supplier collects the money', credit: 'credit note', nul: 'nothing left to pay', valuta: 'not in euro', anders: 'paid by card or another service' };
+const STOP = { twice: 'one field is in the code twice, with two values', debit: 'a direct debit mandate, not a payment', iban: 'the account number is not valid', account: 'the check digits inside the Czech account number do not match', amount: 'the amount is not readable', zero: 'the amount is 0.00: paid already or collected another way', ccy: 'the currency does not exist', shape: 'it does not follow the Swiss rules', country: 'a Swiss QR-bill needs an account in Switzerland or Liechtenstein', pair: 'the account number and the type of reference do not match', ref: 'the check digit of the reference does not match' };
+const LOOK = { abroad: 'Czech code with an account in another country', bank: 'bank number not in our copy of the official list', bic: 'the BIC in the code does not belong to this bank; the BIC given here is from the official list', ccy: 'the Czech rules allow only CZK in this code: check the currency on the bill', repeat: 'a standing order, not a single payment', alt: 'the code names other accounts too', symbol: 'VS, SS or KS is not a number of up to 10 digits: copy it from the bill', old: 'old address format, not allowed on new bills since 22 November 2025', euro: 'euro bills with a QR-IBAN are being phased out by the end of November 2027' };
+const landQr = (p) => ({ is_payment_code: true, kind: p.kind === 'ch' ? 'Swiss QR-bill' : 'Czech QR platba', do_not_pay: p.stop.length > 0, ...(p.stop.length && { why: p.stop.map((k) => STOP[k]) }), ...(p.warn.length && { look_out_for: p.warn.map((k) => LOOK[k]) }), name: p.name || null, ...(p.address && { address: p.address }), iban: prettyIban(p.iban), ...(p.account && { czech_account: p.account }), bank: p.bank || null, bic: p.bic || null, amount: p.cent === null ? null : euro(p.cent), currency: p.ccy, ...(p.ref && { reference: p.ref }), ...(p.nr && { invoice: p.nr }), ...(p.vs && { variable_symbol: p.vs }), ...(p.due && { due: p.due }), ...(!p.stop.length && { message_when_paying_from_abroad: abroadMessage(p) }), ...(p.qrIban && { note: 'QR-IBAN: made for payments within Switzerland and Liechtenstein. From another country, ask the company first for a normal IBAN with an RF reference.' }) });
 
 const TOOLS = [
   { name: 'create_payment_qr', title: 'Create a payment QR code',
@@ -48,14 +54,15 @@ const TOOLS = [
       return text({ name: b.name, iban: prettyIban(b.iban), ...(b.bic && { bic: b.bic }), amount: b.cent ? euro(b.cent) : null, currency: 'EUR', reference: b.reference, qr_text: b.payload, ...(b.cent && { print_or_download: link('/sepa-qr-code-generator/#', b), share_as_bill_link: link('/app/#pop?', b) }), note: (b.cent ? '' : 'No amount in the code: the payer types it in, and not every banking app allows that. ') + 'Compare name, IBAN and amount with the bill before anyone pays. Many Dutch banking apps do not read this code; share the bill link there.' }, [{ type: 'image', data: qrPng(b.payload).toString('base64'), mimeType: 'image/png' }]);
     } },
   { name: 'check_payment', title: 'Check an IBAN, reference or QR text',
-    description: 'Checks payment details before someone pays: IBAN length and check digits, RF reference check digits, or the full text of a scanned payment QR code. It cannot see who owns an account.',
-    inputSchema: { type: 'object', additionalProperties: false, properties: { iban: str('IBAN to check'), reference: str('RF creditor reference (ISO 11649) to check'), qr_text: str('Text read from a QR code, starting with BCD') } },
+    description: 'Checks payment details before someone pays: IBAN length and check digits, RF reference check digits, or the full text of a scanned payment QR code: the European code (EPC, GiroCode), a Swiss QR-bill or a Czech QR platba. For a Swiss or Czech code it also gives the BIC, and the message to type when you pay with a bank in another country. It cannot see who owns an account.',
+    inputSchema: { type: 'object', additionalProperties: false, properties: { iban: str('IBAN to check'), reference: str('RF creditor reference (ISO 11649) to check'), qr_text: str('Text read from a QR code, with its line breaks. Starts with BCD (Europe), SPC (Switzerland, Liechtenstein) or SPD (Czech Republic)') } },
     run({ iban, reference, qr_text: qr }) {
       if (!iban && !reference && !qr) throw new Error('Give an iban, a reference or a qr_text');
       const out = {}, look = (i) => ({ iban: prettyIban(i), result: checkIban(i), country: cleanIban(i).slice(0, 2) });
       if (iban) out.iban = look(iban);
       if (reference) out.reference = { reference, valid_rf: validRf(reference) };
-      if (qr) { const e = parseEpc(qr); out.qr = e ? { is_payment_code: true, name: e.name, ...look(e.iban), ...(e.bic && { bic: e.bic }), amount: e.cent === null ? null : euro(e.cent), reference: e.ref } : { is_payment_code: false, note: /^https?:/i.test(qr.trim()) ? 'This code opens a website. It is not a bank payment.' : 'Not a SEPA payment code.' }; }
+      const land = qr && parseLandQr(qr); if (land) out.qr = landQr(land);
+      else if (qr) { const e = parseEpc(qr); out.qr = e ? { is_payment_code: true, name: e.name, ...look(e.iban), ...(e.bic && { bic: e.bic }), amount: e.cent === null ? null : euro(e.cent), reference: e.ref } : { is_payment_code: false, note: /^https?:/i.test(qr.trim()) ? 'This code opens a website. It is not a bank payment.' : 'Not a SEPA payment code.' }; }
       return text(out);
     } },
   { name: 'create_reference', title: 'Create a payment reference',
@@ -85,7 +92,7 @@ const TOOLS = [
       date: str('Day to pay, YYYY-MM-DD. Default: the next working day'), format: str('"09" is the current version, "03" the older one for banks that still ask for it', { enum: ['09', '03'], default: '09' }) } },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     run({ payer_name: name, payer_iban: iban, save_as: save, invoices = [], payments = [], date, format = '09' }) {
-      const to = path(save), today = new Date().toISOString().slice(0, 10), WHY = { incasso: 'direct debit: the supplier collects the money', credit: 'credit note', nul: 'nothing left to pay', valuta: 'not in euro', anders: 'paid by card or another service' }, out = [];
+      const to = path(save), today = new Date().toISOString().slice(0, 10), out = [];
       if (!/\.xml$/i.test(to)) throw new Error('save_as must end in .xml');
       if (!schoon(name)) throw new Error('payer_name is missing'); if (checkIban(iban) !== 'ok') throw new Error('payer_iban is not a valid IBAN');
       if (date && (!/^\d{4}-\d\d-\d\d$/.test(date) || Number.isNaN(Date.parse(date)) || new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date || date < today)) throw new Error('date must be today or later, as YYYY-MM-DD');
@@ -126,8 +133,16 @@ const TOOLS = [
       const out0 = r.findings.reduce((n, f) => n + (f.code === 'unread' ? f.n : 0), 0) + r.rows.filter((x) => !x.isFee).length - make.reduce((n, x) => n + (x.rows || 0), 0) + r.rows.filter((x) => x.isFee && x.cent).length;
       return text({ ...out, written: make.map((x) => ({ file: join(dir, x.name), ...(x.rows && { rows: x.rows }), ...(fit.make === 'split' && { fits: !fit.not.includes(x.account === 'bank' ? '' : x.account) }) })), ...(fit.make === 'csv' && { left_out: out0, ...(out0 > 0 && { left_out_why: 'no date, not booked yet, an amount of 0.00 or an amount that cannot be read' }), ...(['xero', 'quickbooks'].includes(program) && { dates: 'day/month/year: choose that in the program when it asks' }) }) });
     } },
+  { name: 'read_invoice', title: 'Read an e-invoice',
+    description: 'Reads e-invoices on this computer (XRechnung, ZUGFeRD from version 2, Factur-X, Peppol BIS; XML or a PDF with the XML inside) and says for each one whether the person has to pay it, how much, to which account and by when. It reads the data in the file, not the page of a PDF: compare the account with an earlier invoice from the same company. It is not an official validation.',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['files'], properties: { files: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'string' }, description: 'Paths of invoice files (.xml, .pdf) or folders with them' } } },
+    run({ files }) {
+      if (!Array.isArray(files) || !files.length) throw new Error('Give at least one file'); const skipped = [];
+      const all = list(files, skipped).map(readInvoice).map(({ file, problem, invoice: f }) => (problem ? { file, problem } : { file, pay: f.soort === 'betaal', ...(f.soort !== 'betaal' && { why_not: WHY[f.soort] }), supplier: f.seller, ...(f.name !== f.seller && { account_holder: f.name }), invoice: f.nr, date: f.date, amount: f.cent === null ? null : euro(f.cent), currency: f.ccy, iban: f.iban ? prettyIban(f.iban) : null, ...(f.iban && { iban_check: checkIban(f.iban) }), ...(f.bic && { bic: f.bic }), reference: f.ref, due: f.due, ...(f.meer && { look_out_for: 'the invoice names more than one account' }) }));
+      return text({ invoices: all, ...(skipped.length && { skipped }) });
+    } },
   { name: 'read_bank_statement', title: 'Read a bank statement',
-    description: 'Reads a bank file on this computer (CAMT.052/053/054, MT940 or CSV, also zipped) and returns totals and bookings with date, amount, name, IBAN, description and reference. This puts names and account numbers in the conversation; use match_payments when you only need to know who paid.',
+    description: 'Reads a bank file on this computer (CAMT.052/053/054, MT940, CSV or Czech GPC/ABO, also zipped) and returns totals and bookings with date, amount, name, IBAN, description and reference. This puts names and account numbers in the conversation; use match_payments when you only need to know who paid.',
     inputSchema: { type: 'object', additionalProperties: false, required: ['file'], properties: { file: str('Path of the bank file on this computer'), direction: str('Which bookings to return', { enum: ['all', 'in', 'out'], default: 'all' }), offset: { type: 'integer', minimum: 0, default: 0, description: 'Skip this many bookings' }, limit: { type: 'integer', minimum: 0, maximum: 500, default: 50, description: 'How many bookings to return; 0 for totals only' } } },
     run({ file, direction = 'all', offset = 0, limit = 50 }) {
       const bytes = bankFile(file), from = Math.max(0, Math.trunc(offset) || 0), many = Math.min(500, Math.max(0, Math.trunc(limit) || 0)); let s;
@@ -139,7 +154,7 @@ const TOOLS = [
     } },
 ];
 const LIST = TOOLS.map(({ run, ...t }) => ({ annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, ...t }));
-const SAY = { rows: 'More than 1,000,000 rows. Split the file first.', columns: 'No column with amounts recognised. Ask for the CAMT.053 or MT940 file from the same bank.', format: 'This is not a CAMT or MT940 file.', too_long: 'Name and reference together are too long for a QR code.' };
+const SAY = { rows: 'More than 1,000,000 rows. Split the file first.', columns: 'No column with amounts recognised. Ask for the CAMT.053 or MT940 file from the same bank.', format: 'This is not a CAMT, MT940 or GPC file.', too_long: 'Name and reference together are too long for a QR code.' };
 
 /** One JSON-RPC message -> answer, or null for a notification. Speaks the 2026-07-28 revision (no handshake) and the older ones (initialize). */
 export function handle(m) {

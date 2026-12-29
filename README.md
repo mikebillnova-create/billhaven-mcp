@@ -39,7 +39,8 @@ Then ask, for example:
 | Tool | What it does |
 | --- | --- |
 | `create_payment_qr` | Checks the IBAN, then returns the QR code as an image, the text inside it and two links with the details filled in (no links for an open amount) |
-| `check_payment` | Checks an IBAN, an RF reference or the text of a scanned QR code |
+| `check_payment` | Checks an IBAN, an RF reference or the text of a scanned QR code: European (EPC, GiroCode), Swiss QR-bill or Czech QR platba. For the last two it also says what to type when you pay from another country |
+| `read_invoice` | Reads XRechnung, ZUGFeRD 2, Factur-X and Peppol invoices: do you have to pay, how much, to which account, by when |
 | `create_reference` | Makes an RF reference (ISO 11649) with check digits |
 | `match_payments` | Compares open invoices with a bank file: paid, check or not found |
 | `check_bank_file` | Finds what is wrong with a bank file before it goes into your books: missing days, double bookings, balances that do not add up. Says if your accounting program takes it and can write files that fit |
@@ -58,7 +59,7 @@ The file does not pay anything. You upload it to your online bank and approve it
 
 ### Checking a bank file before bookkeeping
 
-`check_bank_file` takes one or more files (CAMT, MT940 or CSV, also zipped) and answers what an accounting program often does not tell you:
+`check_bank_file` takes one or more files (CAMT, MT940, CSV or Czech GPC, also zipped) and answers what an accounting program often does not tell you:
 
 - Do the bookings add up to the closing balance? If not, by how much?
 - Is a piece missing between two statements?
@@ -103,6 +104,7 @@ Amounts are whole cents. `billhaven/core` has the payment, IBAN, reference and b
 | --- | --- |
 | CAMT.052, CAMT.053, CAMT.054 | XML, also as a zip |
 | MT940 | `.sta`, `.940`, `.swi`, `.txt` |
+| GPC, also called ABO (Czech banks) | `.gpc`, `.txt` |
 | CSV | Finds the columns by their names, in English, Dutch and German |
 
 Checked by hand against public sample files (not in this repository) in the formats of ABN AMRO, ASN, Commerzbank, Deutsche Bank, DKB, ING, KBC, Knab, N26, Rabobank, SNS, Sparkasse, Triodos and Volksbank. Banks change their files. If yours reads wrong, open an issue with a file in which you changed the names and numbers. Never post a real statement.

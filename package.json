@@ -1,6 +1,6 @@
 {
   "name": "billhaven",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "description": "Make and check euro payment QR codes, pay many e-invoices at once, check bank files, see who paid.",
   "mcpName": "app.billhaven/billhaven",
   "type": "module",
