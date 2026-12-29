@@ -12,7 +12,7 @@ test('payment file: a folder of invoices plus a loose payment, what may not be p
   assert.deepEqual([s.payments, s.total, s.list.map((x) => x.amount)], [3, '167.50', ['28.50', '119.00', '20.00']]);
   assert.deepEqual(s.left_out.map((x) => [x.from, x.why.split(':')[0]]), [['notes.txt', 'not an .xml or .pdf file'], ['c.xml', 'direct debit'], ['d.pdf', 'no readable e-invoice inside this PDF'], ['e.xml', 'same payment as a.xml'], ['own.xml', 'this is the account that pays']]);
   assert.deepEqual(s.list.map((x) => x.supplier ?? ''), ['', '', '']);
-  assert.match(xml, /<NbOfTxs>3<\/NbOfTxs><CtrlSum>167\.50</); assert.match(xml, /<Issr>BBA<\/Issr><\/Tp><Ref>010806817183</); assert.match(xml, /<Nm>Mueller GmbH</); assert.equal(fs.statSync(to).mode & 0o777, 0o600);
+  assert.match(xml, /<NbOfTxs>3<\/NbOfTxs><CtrlSum>167\.50</); assert.match(xml, /<Issr>BBA<\/Issr><\/Tp><Ref>010806817183</); assert.match(xml, /<Nm>Mueller GmbH</); if (process.platform !== 'win32') assert.equal(fs.statSync(to).mode & 0o777, 0o600);
   assert.match(call({ save_as: to, payments: [{ name: 'x', iban: NL, amount: '1' }] }).content[0].text, /already exists/); assert.equal(fs.readFileSync(to, 'utf8'), xml);
 });
 test('payment file: refuses what it cannot be sure about', () => {
