@@ -29,7 +29,7 @@ test('bank check: says if a program takes the file, writes what fits and never r
 });
 test('bank check: only bank files, with the name of the file that is wrong', () => {
   assert.equal(call({ files: [put('empty.xml', camt())] }).structuredContent.verdict, 'no bookings in this file'); assert.equal(call({ files: [good], program: 'moneybird' }).structuredContent.program.can_write, 'nothing needed: use the file from the bank');
-  const rabo = call({ files: [put('neg.sta', `:20:1\r\n:25:${A}\r\n:28C:1\r\n:60F:D261227EUR50,00\r\n:61:261228C20,00NTRFx\r\n:86:t\r\n:62F:D261228EUR30,00\r\n-\r\n`)], program: 'snelstart' }).structuredContent; assert.deepEqual([rabo.accounts[0].opening, rabo.accounts[0].closing, rabo.verdict, rabo.program.can_write], ['-50.00', '-30.00', 'balances add up', 'nothing: see why']);
+  const rabo = call({ files: [put('neg.sta', `:20:1\r\n:25:${A}\r\n:28C:1\r\n:60F:D261227EUR50,00\r\n:61:261228C20,00NTRFx\r\n:86:t\r\n:62F:D261228EUR30,00\r\n-\r\n`)], program: 'snelstart' }).structuredContent; assert.deepEqual([rabo.accounts[0].opening, rabo.accounts[0].closing, rabo.verdict, rabo.program.can_write], ['-50.00', '-30.00', 'balances add up', 'nothing yet: see why']);
   assert.match(say({ files: [put('secret.pem', 'x')] }), /Not a bank file/); assert.match(say({ files: [good, put('list.csv', 'a,b\n1,2')] }), /list\.csv: No column with amounts/); assert.match(say({ files: [path.join(dir, 'none.xml')] }), /File not found/);
 });
 test('bank files: Wise fees and PayPal amounts are read as money, and refused payments stay out', () => {

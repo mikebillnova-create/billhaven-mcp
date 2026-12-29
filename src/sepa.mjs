@@ -44,15 +44,15 @@ export function boom(xml) {
   return top.k[0];
 }
 const ent = (s) => s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(lt|gt|quot|apos|amp));/gi, (_, h, d, w) => (w ? { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' }[w.toLowerCase()] : String.fromCodePoint(h ? parseInt(h, 16) : +d)));
-const alle = (e, pad) => pad.split('/').reduce((l, n) => l.flatMap((y) => y.k.filter((k) => k.n === n)), e ? [e] : []);
-const een = (e, pad) => alle(e, pad)[0], tekst = (e, pad) => B.clip(een(e, pad)?.t, 300);
-const cent = (s) => (/^\s*-?\d+(\.\d+)?\s*$/.test(s) ? Math.round(Number(s) * 100) : NaN);
+export const alle = (e, pad) => pad.split('/').reduce((l, n) => l.flatMap((y) => y.k.filter((k) => k.n === n)), e ? [e] : []);
+export const een = (e, pad) => alle(e, pad)[0], tekst = (e, pad, n = 300) => B.clip(een(e, pad)?.t, n);
+export const cent = (s) => (/^\s*[+-]?(\d+\.?\d*|\.\d+)\s*$/.test(s) ? Math.round(Number(s) * 100) : NaN);
 const munt = (e) => /\bcurrencyID\s*=\s*["']\s*([^"'\s]+)/.exec(e?.a ?? '')?.[1] ?? '';
-const dag = (s) => (/^\d{8}$/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6)}` : /^\d{4}-\d\d-\d\d/.test(s) ? s.slice(0, 10) : '');
+export const dag = (s) => (/^\d{8}$/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6)}` : /^\d{4}-\d\d-\d\d/.test(s) ? s.slice(0, 10) : '');
 const OVER = new Set(['1', '30', '31', '42', '57', '58', '97', 'ZZZ', '']); // overschrijving of niet nader bepaald; 59/49 = incasso, 48/54/55 = kaart
 /** E-factuur -> {nr, seller, name, iban, bic, cent, ccy, ref, due, date, code, soort: 'betaal' | 'incasso' | 'credit' | 'anders' | 'nul' | 'valuta', total}. Werpt 'xml' of 'factuur'. */
-export function eFactuur(xml) {
-  const r = boom(xml); let f;
+export function eFactuur(xml, r = boom(xml)) {
+  let f;
   if (r.n === 'CrossIndustryInvoice') {
     const T = een(r, 'SupplyChainTradeTransaction'), S = een(T, 'ApplicableHeaderTradeSettlement'), M = alle(S, 'SpecifiedTradeSettlementPaymentMeans'), V = een(T, 'ApplicableHeaderTradeAgreement/SellerTradeParty');
     const m = M.find((y) => een(y, 'PayeePartyCreditorFinancialAccount/IBANID') && OVER.has(tekst(y, 'TypeCode'))) ?? M[0], som = een(S, 'SpecifiedTradeSettlementHeaderMonetarySummation');

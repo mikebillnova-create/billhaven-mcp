@@ -2375,7 +2375,7 @@ var liner = (t) => {
   };
 };
 function camtRows(xml) {
-  const x2 = String(xml).replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, "")).replace(/<(\/?)[A-Za-z0-9_]+:/g, "<$1");
+  const x2 = String(xml).replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, "")).replace(/<(\/?)[A-Za-z0-9_]+:/g, "<$1").replace(/\bCcy\s*=\s*["']([A-Z]{3})["']/g, 'Ccy="$1"');
   if (!/<BkToCstmr(Stmt|AcctRpt|DbtCdtNtfctn)(V\d\d)?>/.test(x2)) throw new Error("camt");
   const rows = [], accounts = /* @__PURE__ */ new Set(), statements = [], unread = [], line = liner(x2);
   let nr = 0, exact = true;
@@ -2516,6 +2516,7 @@ function mt86(raw, ref) {
 }
 function decode(bytes) {
   if (typeof bytes === "string") return bytes;
+  if (bytes[0] === 255 && bytes[1] === 254 || bytes[0] === 254 && bytes[1] === 255) return new TextDecoder(bytes[0] === 255 ? "utf-16le" : "utf-16be").decode(bytes);
   const own = /encoding=["']([\w-]+)/i.exec(new TextDecoder("latin1").decode(bytes.subarray(0, 120)));
   if (own) try {
     return new TextDecoder(own[1]).decode(bytes);
@@ -2568,16 +2569,17 @@ function match(open, credits) {
 
 // src/bankcheck.mjs
 var PROGRAMS = {
-  odoo: { name: "Odoo", takes: ["camt", "csv"], src: "https://www.odoo.com/documentation/19.0/applications/finance/accounting/bank/transactions.html" },
+  odoo: { name: "Odoo", takes: ["camt", "csv"], only053: true, src: "https://www.odoo.com/documentation/19.0/applications/finance/accounting/bank/transactions.html" },
   erpnext: { name: "ERPNext", takes: ["csv"], src: "https://github.com/frappe/erpnext/blob/version-16/erpnext/accounts/doctype/bank_statement_import/bank_statement_import.py" },
-  manager: { name: "Manager", takes: ["camt", "mt940", "csv"], one: true, src: "https://www2.manager.io/guides/9240" },
-  moneybird: { name: "Moneybird", takes: ["camt", "mt940"], src: "https://www.moneybird.nl/helpcenter/nl/articles/207567-transactiebestand-uploaden" },
-  snelstart: { name: "SnelStart", takes: ["camt", "mt940"], days: 100, src: "https://kennispleinweb.snelstart.nl/nl/bankafschriften-handmatig-inlezen-in-snelstart-web" },
+  manager: { name: "Manager", takes: ["camt", "mt940", "csv"], one: true, src: "https://forum.manager.io/t/discontinuation-of-mt940-at-rabobank/69810" },
+  moneybird: { name: "Moneybird", takes: ["camt", "mt940"], only053: true, nl: true, src: "https://www.moneybird.nl/helpcenter/nl/articles/207567-transactiebestand-uploaden" },
+  snelstart: { name: "SnelStart", takes: ["camt", "mt940"], only053: true, days: 100, src: "https://kennispleinweb.snelstart.nl/nl/bankafschriften-handmatig-inlezen-in-snelstart-web" },
   quickbooks: { name: "QuickBooks Online", takes: ["csv"], rows: 999, bytes: 34e4, src: "https://quickbooks.intuit.com/learn-support/en-global/help-article/import-transactions/manually-upload-transactions-quickbooks-online/L0rE9OXBz_ROW_en" },
   xero: { name: "Xero", takes: ["csv"], one: true, rows: 99999, src: "https://central.xero.com/0/article/Import-a-CSV-bank-statement" },
   lexware: { name: "Lexware Office", takes: ["csv"], bytes: 49e5, src: "https://help.lexware.de/de-form/articles/548881-umsatze-per-csv-datei-importieren" }
 };
 var key = (r) => `${r.account}|${r.ccy}`;
+var DATE = /^\d{4}-\d\d-\d\d$/;
 var groupBy = (list2, f) => {
   const m = /* @__PURE__ */ new Map();
   for (const x2 of list2) {
@@ -2589,8 +2591,8 @@ var groupBy = (list2, f) => {
 function fromBalances(rows) {
   const statements = [], gaps = [];
   for (const list2 of groupBy(rows.filter((r) => !r.status && !r.isFee), key).values()) {
-    const { account, ccy } = list2[0], total = (r) => r.cent + (r.fee || 0), sum = list2.reduce((a, r) => a + total(r), 0), days = list2.map((r) => r.date).filter(Boolean).sort();
-    const s = { account, ccy, open: null, close: null, sum, from: days[0] || "", to: days.at(-1) || "", end: days.at(-1) || "" };
+    const { account, ccy } = list2[0], total = (r) => r.cent + (r.fee || 0), sum = list2.reduce((a, r) => a + total(r), 0), days = list2.map((r) => r.date).filter((d) => DATE.test(d)).sort();
+    const s = { account, ccy, open: null, close: null, sum, sig: list2.length > 1 ? list2.map((r) => [r.date, r.cent, r.name, r.text].join("~")).join("|") : "", from: days[0] || "", to: days.at(-1) || "", end: days.at(-1) || "" };
     if (list2.every((r) => r.balance !== null)) {
       const off = (before, after) => after.balance - before.balance - total(after), up = [], down = [];
       for (let i2 = 1; i2 < list2.length; i2++) {
@@ -2599,12 +2601,21 @@ function fromBalances(rows) {
         if (b) down.push([list2[i2], list2[i2 - 1], b]);
       }
       const asc = up.length <= down.length, bad = asc ? up : down, [start, stop] = asc ? [list2[0], list2.at(-1)] : [list2.at(-1), list2[0]];
-      if (bad.length <= Math.max(1, list2.length / 10)) {
+      const node = /* @__PURE__ */ new Map(), step = (k, d) => node.set(k, (node.get(k) || 0) + d);
+      for (const r of list2) {
+        step(r.balance - total(r), 1);
+        step(r.balance, -1);
+      }
+      const from = [...node].filter(([, d]) => d > 0), to = [...node].filter(([, d]) => d < 0), holes = Math.max(0, from.reduce((n, [, d]) => n + d, 0) - 1);
+      if (!holes) {
+        s.open = from[0]?.[0] ?? start.balance - total(start);
+        s.close = to[0]?.[0] ?? stop.balance;
+      } else if (holes <= Math.max(1, list2.length / 2)) {
         s.open = start.balance - total(start);
         s.close = stop.balance;
-        if (bad.length) s.sum = s.close - s.open;
+        s.sum = s.close - s.open;
         for (const [a, b, cent2] of bad) gaps.push({ account, ccy, from: a.date, to: b.date, cent: cent2, rows: [a, b] });
-      }
+      } else s.loose = true;
     }
     statements.push(s);
   }
@@ -2648,7 +2659,7 @@ function checkBankFiles(files) {
   for (const p of parts2) add("unread", "bad", p.unread || [], { file: p.name, lines: p.unread, format: p.format });
   const all = parts2.flatMap((p) => p.statements.map((s) => ({ ...s, csv: p.format === "csv" }))), seen = /* @__PURE__ */ new Map(), statements = [];
   for (const s of all) {
-    const k = s.csv || s.open === null || !s.sum && s.open === s.close ? /* @__PURE__ */ Symbol("one") : [s.account, s.ccy, s.open, s.close, s.sum, s.from, s.to].join("|");
+    const k = s.open === null && s.sig ? key(s) + s.sig : s.open === null || !s.sum && s.open === s.close ? /* @__PURE__ */ Symbol("one") : [s.account, s.ccy, s.open, s.close, s.sum, s.from, s.to].join("|");
     if (seen.has(k)) seen.get(k).again = (seen.get(k).again || 1) + 1;
     else {
       seen.set(k, s);
@@ -2659,28 +2670,36 @@ function checkBankFiles(files) {
   add("twice", "bad", twice, { statements: twice });
   const off = statements.filter((s) => s.open !== null && s.close !== null && s.sum !== null && s.open + s.sum !== s.close);
   add("balance", "bad", off, { statements: off.map((s) => ({ ...s, diff: s.close - s.open - s.sum })) });
-  const gaps = [...parts2.flatMap((p) => p.gaps), ...[...groupBy(statements, key).values()].flatMap(chain)];
+  const jumps = [...groupBy(statements, key).values()].flatMap(chain), early = (g) => g.from && g.to && g.to < g.from, over = jumps.filter(early), gaps = [...parts2.flatMap((p) => p.gaps), ...jumps.filter((g) => !early(g))];
   if (gaps.length) findings.push({ code: "gap", level: "bad", rows: gaps.flatMap((g) => g.rows), n: gaps.length, gaps });
-  add("nodate", "bad", booked.filter((r) => !/^\d{4}-\d\d-\d\d$/.test(r.date || r.value)));
+  const loose = statements.filter((s) => s.loose);
+  add("column", "look", loose);
+  add("nodate", "bad", booked.filter((r) => !DATE.test(r.date || r.value)));
   const accounts = [...groupBy(rows, key).values()].map((l) => {
-    const st = statements.filter((s) => key({ account: s.account, ccy: s.ccy || l[0].ccy }) === key(l[0])), b = l.filter((r) => r.status !== "pending"), days2 = b.map((r) => r.date || r.value).filter(Boolean).sort(), known = st.filter((s) => s.open !== null && s.close !== null && s.sum !== null).sort((x2, y) => x2.end < y.end ? -1 : x2.end > y.end ? 1 : 0);
-    const bad = [...off, ...gaps].some((g) => g.account === l[0].account && g.ccy === l[0].ccy), sum = (f) => b.filter(f).reduce((a, r) => a + r.cent, 0);
+    const st = statements.filter((s) => key({ account: s.account, ccy: s.ccy || l[0].ccy }) === key(l[0])), b = l.filter((r) => r.status !== "pending"), days2 = b.map((r) => r.date || r.value).filter((d) => DATE.test(d)).sort(), known = st.filter((s) => s.open !== null && s.close !== null && s.sum !== null).sort((x2, y) => x2.end < y.end ? -1 : x2.end > y.end ? 1 : 0);
+    const bad = [...off, ...gaps, ...over, ...loose].some((g) => g.account === l[0].account && g.ccy === l[0].ccy), sum = (f) => b.filter(f).reduce((a, r) => a + r.cent, 0);
     return { account: l[0].account, ccy: l[0].ccy, count: b.filter((r) => !r.isFee).length, in: sum((r) => r.cent > 0), out: sum((r) => r.cent < 0), from: days2[0] || "", to: days2.at(-1) || "", open: known[0]?.open ?? null, close: known.at(-1)?.close ?? null, balance: bad ? "off" : known.length && known.length === st.length ? "ok" : "none" };
   });
   if (accounts.length > 1) findings.push({ code: "accounts", level: "look", rows: [], n: accounts.length });
-  const twin = twice.length ? [] : [...groupBy(booked.filter((r) => !r.isFee && r.cent), (r) => [key(r), r.date, r.cent, r.name, r.iban, r.text, r.ref, r.bank || "", r.balance ?? ""].join("|")).values()].filter((l) => l.length > 1).flat();
-  add("double", "look", twin);
+  const same = twice.length ? [] : [...groupBy(booked.filter((r) => !r.isFee && r.cent), (r) => [key(r), r.date, r.cent, r.name, r.iban, r.text, r.ref, r.bank || "", r.balance ?? ""].join("|")).values()].filter((l) => l.length > 1);
+  const both = same.filter((l) => new Set(l.map((r) => r.file)).size > 1), lap = !twice.length && (over.length || both.length > 1);
+  if (lap) findings.push({ code: "overlap", level: "bad", rows: both.map((l) => l[0]), n: both.length || over.length, gaps: over });
+  add("double", "look", (lap ? same.filter((l) => !both.includes(l)) : same).flat());
   const named = new Set(parts2.filter((p) => p.named).map((p) => p.name)), real = booked.filter((r) => named.has(r.file) && !r.isFee);
   add("nodesc", "look", real.filter((r) => !r.text || r.empty));
   add("chars", "look", booked.filter((r) => ODD.test([r.name, r.text, r.ref].join(" "))));
   add("pending", "info", rows.filter((r) => r.status === "pending"));
   add("reversal", "info", rows.filter((r) => r.status === "reversal"));
-  const days = booked.map((r) => r.date || r.value).filter(Boolean).sort();
+  const days = booked.map((r) => r.date || r.value).filter((d) => DATE.test(d)).sort(), rank = { bad: 0, look: 1, info: 2 };
+  findings.sort((a, b) => rank[a.level] - rank[b.level]);
   return { formats: [...new Set(parts2.map((p) => p.format))], versions: [...new Set(parts2.map((p) => p.version).filter(Boolean))], count: booked.filter((r) => !r.isFee).length, from: days[0] || "", to: days.at(-1) || "", accounts, rows, findings, noname: real.filter((r) => !r.name).length };
 }
 function checkFor(report, id) {
   const p = PROGRAMS[id], has = (c) => report.findings.some((f) => f.code === c), reasons = [], csv = p.takes.includes("csv"), native = report.formats.every((f) => p.takes.includes(f));
   if (!native) reasons.push(id === "erpnext" && report.formats.includes("mt940") ? "erp15" : "format");
+  else if (report.formats.includes("csv")) reasons.push("columns");
+  if (p.only053 && report.versions.some((v) => /camt\.05[24]/.test(v))) reasons.push("only053");
+  if (p.nl && report.formats.includes("mt940") && report.accounts.some((a) => /^[A-Z]{2}\d\d/.test(a.account) && !a.account.startsWith("NL"))) reasons.push("nlbank");
   if (p.one && report.accounts.length > 1) reasons.push("one");
   const foreign = report.accounts.some((a) => a.ccy !== "EUR");
   if (foreign && (id === "snelstart" || id === "moneybird" && report.formats.includes("mt940"))) reasons.push("ccy");
@@ -2689,8 +2708,22 @@ function checkFor(report, id) {
   if (id === "manager" && report.rows.some((r) => r.empty)) reasons.push("oldmanager");
   if (p.rows && report.accounts.some((a) => a.count > p.rows)) reasons.push("rows");
   if (p.days && report.from && (Date.parse(report.to) - Date.parse(report.from)) / 864e5 > p.days) reasons.push("long");
-  return { ok: !reasons.length && !report.findings.some((f) => f.level === "bad"), reasons, make: csv ? "csv" : report.accounts.length > 1 && !report.formats.includes("csv") ? "split" : null };
+  const bad = report.findings.some((f) => f.level === "bad"), refused = reasons.some((r) => ["format", "only053", "nlbank", "ccy", "rabo"].includes(r));
+  return { ok: !bad && reasons.length === 1 && reasons[0] === "columns" ? null : !reasons.length && !bad, reasons, make: ["cut", "twice", "overlap"].some(has) ? null : csv ? "csv" : report.accounts.length > 1 && !refused ? "split" : null };
 }
+var isAccount = (a) => {
+  const s = cleanIban(a);
+  return s.length <= 34 && /^[A-Z]{0,4}\d[A-Z0-9]*$/.test(s) && s.replace(/\D/g, "").length >= 4 && s.replace(/\D/g, "").length * 2 >= s.length - 8;
+};
+var inName = (a) => isAccount(a) ? cleanIban(a).replace(/[^A-Z0-9]/g, "") : "account";
+var unique = (files) => {
+  const n = /* @__PURE__ */ new Map();
+  return files.map((f) => {
+    const k = (n.get(f.name) || 0) + 1;
+    n.set(f.name, k);
+    return k > 1 ? { ...f, name: f.name.replace(/(\.\w+)$/, `_${k}$1`) } : f;
+  });
+};
 var eu = (d) => d.split("-").reverse();
 var amount = (c) => (c / 100).toFixed(2);
 var uniq = (...l) => l.filter((x2, i2) => x2 && !l.slice(0, i2).some((y) => y && y.includes(x2))).join(" ");
@@ -2720,9 +2753,9 @@ function makeCsv(report, id, { perFile = 0 } = {}) {
       chunks.at(-1).push(line);
       bytes += n;
     }
-    chunks.forEach((c, i2) => files.push({ name: `${id}-${[cleanIban(list2[0].account).replace(/[^A-Z0-9]/g, "") || "bank", list2[0].ccy, ...chunks.length > 1 ? [String(i2 + 1).padStart(2, "0")] : []].join("-")}.csv`, rows: c.length, text: [l.head.join(sep), ...c].join("\r\n") + "\r\n" }));
+    chunks.forEach((c, i2) => files.push({ name: `${id}-${[list2[0].account ? inName(list2[0].account) : "bank", list2[0].ccy, ...chunks.length > 1 ? [String(i2 + 1).padStart(2, "0")] : []].join("-")}.csv`, rows: c.length, text: [l.head.join(sep), ...c].join("\r\n") + "\r\n" }));
   }
-  return files;
+  return unique(files);
 }
 function splitByAccount(input) {
   const text2 = decode(input), out = /* @__PURE__ */ new Map(), put = (a, s) => out.set(a, (out.get(a) || "") + s);
@@ -2731,7 +2764,7 @@ function splitByAccount(input) {
     if (!hits.length) return [];
     const before = text2.slice(0, hits[0].index).replace(/^(\ufeff?<\?xml[^>]*encoding=["'])[^"']+/i, "$1UTF-8"), after = text2.slice(hits.at(-1).index + hits.at(-1)[0].length);
     for (const h of hits) put(camtRows(`<Document><BkToCstmrStmt>${h[0]}</BkToCstmrStmt></Document>`).accounts[0] || "bank", h[0]);
-    return [...out].map(([account, s]) => ({ account, name: `camt-${account.replace(/[^A-Za-z0-9]/g, "")}.xml`, text: before + s + after }));
+    return [...out].map(([account, s]) => ({ account, name: `camt-${inName(account)}.xml`, text: before + s + after }));
   }
   const lines = text2.match(/[^\n]*\n|[^\n]+$/g) || [], top = lines.findIndex((r) => /^\s*:20:/.test(r));
   if (top < 0) return [];
@@ -2754,7 +2787,7 @@ function splitByAccount(input) {
     const a = mt940Rows(b.body + "\n").accounts[0] || "bank";
     put(a, (shared ? out.has(a) ? "" : shared : b.own) + b.body.replace(/([^\n])$/, "$1\r\n"));
   }
-  return [...out].map(([account, s]) => ({ account, name: `mt940-${account.replace(/[^A-Za-z0-9]/g, "")}.sta`, text: s }));
+  return [...out].map(([account, s]) => ({ account, name: `mt940-${inName(account)}.sta`, text: s }));
 }
 
 // src/index.mjs
@@ -2804,7 +2837,7 @@ function crc(b) {
   }
   return ~c >>> 0;
 }
-var parts = (input) => typeof input !== "string" && input[0] === 80 && input[1] === 75 ? Object.values(unzipSync(input, { filter: (z) => /\.(xml|csv|txt|sta|swi|940|mt940)$/i.test(z.name) && z.originalSize < 6e7 })) : [input];
+var parts = (input) => typeof input !== "string" && input[0] === 80 && input[1] === 75 ? Object.values(unzipSync(input, { filter: (z) => /\.(xml|csv|txt|sta|swi|940|mt940|053|c53|tab)$/i.test(z.name) && !/(^|\/)(\._|__MACOSX|readme|leesmij|liesmich)/i.test(z.name) && z.originalSize < 6e7 })) : [input];
 function statementRows2(input) {
   const all = parts(input).map(statementRows);
   if (!all.length) throw new Error("format");
@@ -2853,13 +2886,12 @@ function boom(xml) {
 var ent2 = (s) => s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(lt|gt|quot|apos|amp));/gi, (_, h, d, w) => w ? { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" }[w.toLowerCase()] : String.fromCodePoint(h ? parseInt(h, 16) : +d));
 var alle = (e, pad) => pad.split("/").reduce((l, n) => l.flatMap((y) => y.k.filter((k) => k.n === n)), e ? [e] : []);
 var een = (e, pad) => alle(e, pad)[0];
-var tekst = (e, pad) => clip(een(e, pad)?.t, 300);
-var cent = (s) => /^\s*-?\d+(\.\d+)?\s*$/.test(s) ? Math.round(Number(s) * 100) : NaN;
+var tekst = (e, pad, n = 300) => clip(een(e, pad)?.t, n);
+var cent = (s) => /^\s*[+-]?(\d+\.?\d*|\.\d+)\s*$/.test(s) ? Math.round(Number(s) * 100) : NaN;
 var munt = (e) => /\bcurrencyID\s*=\s*["']\s*([^"'\s]+)/.exec(e?.a ?? "")?.[1] ?? "";
 var dag = (s) => /^\d{8}$/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6)}` : /^\d{4}-\d\d-\d\d/.test(s) ? s.slice(0, 10) : "";
 var OVER = /* @__PURE__ */ new Set(["1", "30", "31", "42", "57", "58", "97", "ZZZ", ""]);
-function eFactuur(xml) {
-  const r = boom(xml);
+function eFactuur(xml, r = boom(xml)) {
   let f;
   if (r.n === "CrossIndustryInvoice") {
     const T = een(r, "SupplyChainTradeTransaction"), S = een(T, "ApplicableHeaderTradeSettlement"), M = alle(S, "SpecifiedTradeSettlementPaymentMeans"), V = een(T, "ApplicableHeaderTradeAgreement/SellerTradeParty");
@@ -3035,7 +3067,9 @@ var FOUND = {
   twice: "the same statement is in here twice: import it once",
   balance: "the bookings do not add up to the closing balance: one is missing or there is one too many",
   gap: "a piece is missing: the balance jumps without a booking. Download the days in between as well",
-  nodate: "bookings without a date",
+  nodate: "bookings without a date: left out of the files this tool writes",
+  column: "the balance column does not follow the bookings, so a missing booking cannot be seen: compare the last balance with the bank",
+  overlap: "these files overlap: the same days are in more than one file. Import each day once",
   accounts: "more than one account or currency in here: many programs put everything on one account",
   double: "bookings that are exactly the same. That can be right, for example two equal card payments: ask the person",
   nodesc: "bookings without a description",
@@ -3049,6 +3083,9 @@ var WHYNOT = {
   one: "puts one file on one account: make a file per account",
   ccy: "does not take a file with another currency than the euro",
   rabo: "takes only CAMT.053 from Rabobank",
+  columns: "takes CSV, but only with columns it knows, and this tool cannot tell if it knows these. The file from save_in has the columns it asks for",
+  only053: "names only CAMT.053, and this is another kind of CAMT file: download CAMT.053 at the bank",
+  nlbank: "takes MT940 only from Dutch banks: download CAMT.053 at the bank",
   empty: "skips bookings without a name or a description. The CSV fills those in",
   oldmanager: "stopped on empty details until version 26.4.13: update it first",
   rows: "takes a limited number of rows at a time: the CSV is split",
@@ -3171,7 +3208,7 @@ var TOOLS = [
   {
     name: "check_bank_file",
     title: "Check a bank file before bookkeeping",
-    description: "Checks bank files on this computer (CAMT.052/053/054, MT940 or CSV, also zipped) before they go into an accounting program. Do the balances add up, is a piece missing, is a booking or a whole statement in there twice, is the file cut off? With program it also says if Odoo, ERPNext, Manager, Moneybird, SnelStart, QuickBooks, Xero or Lexware takes the file, and with save_in it writes files that fit. Returns counts, totals, dates and amounts, but no names or descriptions.",
+    description: "Checks bank files on this computer (CAMT.052/053/054, MT940 or CSV, also zipped) before they go into an accounting program. Do the balances add up, is a piece missing, is a booking or a whole statement in there twice, is the file cut off? With program it also says if Odoo, ERPNext, Manager, Moneybird, SnelStart, QuickBooks, Xero or Lexware takes the file, and with save_in it writes files that fit. Returns account numbers, counts, totals, dates, amounts and the file names you gave, but no names or descriptions from the file.",
     inputSchema: { type: "object", additionalProperties: false, required: ["files"], properties: {
       files: { type: "array", minItems: 1, maxItems: 60, items: { type: "string" }, description: "Paths of the bank files. Give files of the same account together, so that missing days between them are found" },
       program: str("Accounting program the file is for", { enum: Object.keys(PROGRAMS) }),
@@ -3193,15 +3230,17 @@ var TOOLS = [
       } catch (e) {
         throw e.file && e.message === "columns" ? new Error(`${e.file}: ${SAY.columns}`) : e;
       }
-      const spot = (b) => ({ ...input.length > 1 && { file: b.file }, booking: b.nr, ...b.line && { line: b.line }, date: b.date || b.value, amount: euro(b.cent), currency: b.ccy }), some = (x2) => x2 === null ? null : euro(x2);
+      const all = [...new Set(r.accounts.map((a) => a.account))], acct = (a) => isAccount(a) ? prettyIban(a) : !a ? "not in the file" : `account ${all.indexOf(a) + 1}`, day = (b) => [b.date, b.value].find((d) => /^\d{4}-\d\d-\d\d$/.test(d)) || "no valid date";
+      const spot = (b) => ({ ...input.length > 1 && { file: b.file }, booking: b.nr, ...b.line && { line: b.line }, date: day(b), amount: euro(b.cent), currency: b.ccy }), some = (x2) => x2 === null ? null : euro(x2);
       const problems = r.findings.map((f) => ({
         problem: FOUND[f.code],
         level: { bad: "fix first", look: "check", info: "good to know" }[f.level],
         count: f.n,
         ...f.files && { files: f.files },
-        ...f.lines && { file: f.file, [f.format === "csv" ? "lines" : "bookings"]: f.lines.slice(0, 10) },
-        ...f.code === "balance" && { statements: f.statements.slice(0, 10).map((s) => ({ account: prettyIban(s.account), from: s.from, to: s.to, opening: some(s.open), closing: some(s.close), difference: euro(s.diff) })) },
-        ...f.gaps && { gaps: f.gaps.slice(0, 10).map((g) => ({ account: prettyIban(g.account), from: g.from, to: g.to, amount: euro(g.cent) })) },
+        ...f.lines && { file: f.file, lines: f.lines.slice(0, 10) },
+        ...f.code === "balance" && { statements: f.statements.slice(0, 10).map((s) => ({ account: acct(s.account), from: s.from, to: s.to, opening: some(s.open), closing: some(s.close), difference: euro(s.diff) })) },
+        ...f.code === "twice" && { statements: f.statements.slice(0, 10).map((s) => ({ account: acct(s.account), from: s.from, to: s.to, times: s.again })) },
+        ...f.gaps?.length && { [f.code === "gap" ? "gaps" : "days_in_both"]: f.gaps.slice(0, 10).map((g) => f.code === "overlap" ? { account: acct(g.account), from: g.to, to: g.from } : { account: acct(g.account), from: g.from, to: g.to, amount: euro(g.cent) }) },
         ...f.rows.length && f.code !== "gap" && { examples: f.rows.slice(0, 5).map(spot) }
       }));
       const out = {
@@ -3209,26 +3248,29 @@ var TOOLS = [
         bookings: r.count,
         from: r.from,
         to: r.to,
-        verdict: r.findings.some((f) => f.level === "bad") ? "fix first" : !r.count ? "no bookings in this file" : r.accounts.some((a) => a.balance === "ok") ? "balances add up" : "no balances in this file, so a missing booking cannot be seen",
-        accounts: r.accounts.map((a) => ({ account: prettyIban(a.account), currency: a.ccy, bookings: a.count, in: euro(a.in), out: euro(a.out), opening: some(a.open), closing: some(a.close), balance: { ok: "adds up", off: "does not add up", none: "not in the file" }[a.balance] })),
+        verdict: r.findings.some((f) => f.level === "bad") ? "fix first" : !r.count ? "no bookings in this file" : r.accounts.every((a) => a.balance === "ok") ? "balances add up" : r.findings.some((f) => f.code === "column") ? "the balance column does not follow the bookings, so a missing booking cannot be seen" : r.accounts.some((a) => a.balance === "ok") ? "balances add up where the file has them; some accounts have none" : "no balances in this file, so a missing booking cannot be seen",
+        accounts: r.accounts.map((a) => ({ account: acct(a.account), currency: a.ccy, bookings: a.count, in: euro(a.in), out: euro(a.out), opening: some(a.open), closing: some(a.close), balance: { ok: "adds up", off: "does not add up", none: "not in the file" }[a.balance] })),
         problems
       };
       if (!program) return text(out);
       const p = PROGRAMS[program], fit = checkFor(r, program);
-      out.program = { name: p.name, takes_this_file: fit.ok, ...fit.reasons.length && { why: fit.reasons.map((c) => `${p.name} ${WHYNOT[c]}`) }, can_write: fit.make === "csv" ? "CSV in its own columns" : fit.make === "split" ? "one file per account" : fit.ok ? "nothing needed: use the file from the bank" : "nothing: see why", rules_read_on: "2026-12-29", source: p.src };
+      out.program = { name: p.name, takes_this_file: fit.ok === null ? "cannot tell" : fit.ok, ...fit.reasons.length ? { why: fit.reasons.map((c) => `${p.name} ${WHYNOT[c]}`) } : !fit.ok && { why: ["first solve the problems in the file"] }, can_write: fit.make === "csv" ? "CSV in its own columns" : fit.make === "split" ? "one file per account" : fit.ok ? "nothing needed: use the file from the bank" : "nothing yet: see why", rules_read_on: "2026-12-29", source: p.src };
       if (folder === void 0) return text(out);
-      if (!fit.make) throw new Error(`There is nothing to write for ${p.name}: ${fit.ok ? "it takes this file as it is" : fit.reasons.map((c) => WHYNOT[c]).join("; ") || "first solve the problems in the file"}`);
+      if (!fit.make) throw new Error(`There is nothing to write for ${p.name}: ${fit.ok ? "it takes this file as it is" : ["cut", "twice", "overlap"].some((c) => r.findings.some((f) => f.code === c)) ? "first solve the points marked fix first, otherwise bookings go in twice or are missing" : fit.reasons.map((c) => WHYNOT[c]).join("; ") || "first solve the problems in the file"}`);
       const dir = resolve2(String(folder).replace(/^~(?=\/)/, homedir2()));
       if (!existsSync(dir) || !statSync2(dir).isDirectory()) throw new Error("save_in is not an existing folder");
-      const make = fit.make === "csv" ? makeCsv(r, program) : input.flatMap(([, b], i2) => splitByAccount(b).map((x2) => ({ ...x2, name: input.length > 1 ? x2.name.replace(/(\.\w+)$/, `-${i2 + 1}$1`) : x2.name }))), there = make.find((x2) => existsSync(join2(dir, x2.name)));
+      const make = fit.make === "csv" ? makeCsv(r, program) : unique(input.flatMap(([, b]) => splitByAccount(b))), there = make.find((x2) => existsSync(join2(dir, x2.name)));
       if (!make.length) throw new Error("There is no booking to write");
       if (there) throw new Error(`${there.name} already exists in that folder. Choose another folder`);
+      const saved = [];
       for (const x2 of make) try {
         writeFileSync(join2(dir, x2.name), x2.text, { flag: "wx", mode: 384 });
+        saved.push(x2.name);
       } catch (e) {
-        throw new Error(`Cannot write ${x2.name} (${e.code})`);
+        throw new Error(`Cannot write ${x2.name} (${e.code})${saved.length ? `. Already written: ${saved.join(", ")}` : ""}`);
       }
-      return text({ ...out, written: make.map((x2) => ({ file: join2(dir, x2.name), ...x2.rows && { rows: x2.rows } })) });
+      const out0 = r.rows.filter((x2) => !x2.isFee).length - make.reduce((n, x2) => n + (x2.rows || 0), 0) + r.rows.filter((x2) => x2.isFee && x2.cent).length;
+      return text({ ...out, written: make.map((x2) => ({ file: join2(dir, x2.name), ...x2.rows && { rows: x2.rows } })), ...fit.make === "csv" && { left_out: out0, ...out0 > 0 && { left_out_why: "no date, not booked yet, or an amount of 0.00" }, ...["xero", "quickbooks"].includes(program) && { dates: "day/month/year: choose that in the program when it asks" } } });
     }
   },
   {

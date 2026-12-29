@@ -48,7 +48,7 @@ Then ask, for example:
 
 ### What the assistant gets to see
 
-`match_payments` returns only the invoices you asked about. The rest of the statement stays out of the conversation. `check_bank_file` returns account numbers, dates and amounts, but no names and no descriptions. `read_bank_statement` does return names and account numbers, and your AI app sends those to its model like anything else in the chat. All three refuse files without a bank file extension (`.xml`, `.sta`, `.940`, `.csv`, `.txt`, `.zip` and a few others) and files without bookings in them. A spreadsheet export with an amount column does look like a bank file, so only give it paths you mean.
+`match_payments` returns only the invoices you asked about. The rest of the statement stays out of the conversation. `check_bank_file` returns account numbers, dates and amounts, but no names and no descriptions. `read_bank_statement` does return names and account numbers, and your AI app sends those to its model like anything else in the chat. All three refuse files without a bank file extension (`.xml`, `.sta`, `.940`, `.csv`, `.txt`, `.zip` and a few others) and files that are not a bank file. A spreadsheet export with an amount column does look like a bank file, so only give it paths you mean.
 
 ### Paying many invoices at once
 
@@ -63,11 +63,12 @@ The file does not pay anything. You upload it to your online bank and approve it
 - Do the bookings add up to the closing balance? If not, by how much?
 - Is a piece missing between two statements?
 - Is a statement in there twice, or are two bookings exactly the same?
-- Is the file cut off, or are its letters broken?
+- Do two files overlap, so that days would go in twice?
+- Is a CAMT or MT940 file cut off, or are letters broken? For a CSV we cannot see that it is cut off.
 
-Name your program and it also says if that program takes the file: Odoo, ERPNext, Manager, Moneybird, SnelStart, QuickBooks Online, Xero or Lexware Office. With `save_in` it writes a CSV in the columns of that program, or one file per account. We took the rules from the help pages and the source code of those programs on 29 December 2026; each answer links to the page. We have not imported the files into every program, so try one small file first.
+Name your program and it also says if that program takes the file: Odoo, ERPNext, Manager, Moneybird, SnelStart, QuickBooks Online, Xero or Lexware Office. With `save_in` it writes a CSV in the columns of that program, or one file per account. We took the rules from the help pages and the source code of those programs on 29 December 2026; if you name a program, the answer links to the page. For a CSV from your bank it says that it cannot tell if the program knows those columns. It writes nothing from files that overlap, are in there twice or are cut off. We have not imported these files into any of these programs yet, so try one small file first.
 
-A CSV without a balance column cannot prove that nothing is missing. The answer says so.
+A CSV without a balance column cannot prove that nothing is missing. The answer says so. The answer does hold account numbers and the names of the files you gave.
 
 Only `make_payment_file` and `check_bank_file` write files, and only when you give a place to save. An existing file is never replaced.
 

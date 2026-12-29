@@ -250,7 +250,7 @@ const liner = (t) => { const at = []; for (let i = t.indexOf('\n'); i >= 0; i = 
  * statements: [{account, ccy, open, close, sum, from, to}] with the balances the bank wrote in the file (null when it did not). Throws 'camt' for other files.
  */
 export function camtRows(xml) {
-  const x = String(xml).replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, '')).replace(/<(\/?)[A-Za-z0-9_]+:/g, '<$1');
+  const x = String(xml).replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, '')).replace(/<(\/?)[A-Za-z0-9_]+:/g, '<$1').replace(/\bCcy\s*=\s*["']([A-Z]{3})["']/g, 'Ccy="$1"');
   if (!/<BkToCstmr(Stmt|AcctRpt|DbtCdtNtfctn)(V\d\d)?>/.test(x)) throw new Error('camt');
   const rows = [], accounts = new Set(), statements = [], unread = [], line = liner(x); let nr = 0, exact = true;
   for (const hit of x.matchAll(/<(Stmt|Rpt|Ntfctn)>([\s\S]*?)<\/\1>/g)) {
@@ -331,6 +331,7 @@ function mt86(raw, ref) {
 /** Bytes -> text. Bank CSVs are often Windows-1252; reading those as UTF-8 breaks names. */
 export function decode(bytes) {
   if (typeof bytes === 'string') return bytes;
+  if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff)) return new TextDecoder(bytes[0] === 0xff ? 'utf-16le' : 'utf-16be').decode(bytes); // Excel "Unicode text"
   const own = /encoding=["']([\w-]+)/i.exec(new TextDecoder('latin1').decode(bytes.subarray(0, 120)));
   if (own) try { return new TextDecoder(own[1]).decode(bytes); } catch { /* unknown name */ }
   try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return new TextDecoder('windows-1252').decode(bytes); }

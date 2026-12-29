@@ -4,7 +4,7 @@ import { deflateSync } from 'node:zlib';
 import { unzipSync } from 'fflate';
 import { checkIban, cleanIban, clip, epc, isBic, needsBic, parseAmount, readBankFile as readOne, statementRows as rowsOne } from './core.mjs';
 export * from './core.mjs';
-export { checkBankFiles, checkFor, makeCsv, PROGRAMS, splitByAccount } from './bankcheck.mjs';
+export { checkBankFiles, checkFor, isAccount, makeCsv, PROGRAMS, splitByAccount, unique } from './bankcheck.mjs';
 
 const IBAN_ERROR = { empty: 'IBAN is missing', format: 'This is not an IBAN', country: 'IBAN is not from a SEPA country', length: 'IBAN has the wrong length for its country', checksum: 'IBAN check digits are wrong: there is a typing mistake in it' };
 
@@ -41,7 +41,7 @@ export function qrPng(payload, scale = 8) {
 function crc(b) { let c = ~0; for (const v of b) { c ^= v; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1; } return ~c >>> 0; }
 
 /** Banks often hand out CAMT as a zip. Always returns a list of loose files. */
-export const parts = (input) => (typeof input !== 'string' && input[0] === 0x50 && input[1] === 0x4b ? Object.values(unzipSync(input, { filter: (z) => /\.(xml|csv|txt|sta|swi|940|mt940)$/i.test(z.name) && z.originalSize < 6e7 })) : [input]);
+export const parts = (input) => (typeof input !== 'string' && input[0] === 0x50 && input[1] === 0x4b ? Object.values(unzipSync(input, { filter: (z) => /\.(xml|csv|txt|sta|swi|940|mt940|053|c53|tab)$/i.test(z.name) && !/(^|\/)(\._|__MACOSX|readme|leesmij|liesmich)/i.test(z.name) && z.originalSize < 6e7 })) : [input]);
 /** CAMT or MT940, also zipped -> {rows, accounts} with name, account and description per booking. */
 export function statementRows(input) {
   const all = parts(input).map(rowsOne);
