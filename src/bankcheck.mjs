@@ -2,13 +2,13 @@
 // Pure functions: no network, no DOM. MIT licence. The web page and the check_bank_file tool use this one file.
 import { decode, camtRows, mt940Rows, csvTable, cleanIban } from './core.mjs';
 
-/** What each program says about bank files, read on 29 December 2026 on the page in `src`. takes = formats; one = one account per import; only053 = CAMT.053 and not 052 or 054; nl = MT940 from Dutch banks only. */
+/** What each program says about bank files, read on 29 December 2026 on the page in `src`. takes = formats; one = one account per import; camt = the kinds of CAMT it names; nl = MT940 from Dutch banks only. */
 export const PROGRAMS = {
-  odoo: { name: 'Odoo', takes: ['camt', 'csv'], only053: true, src: 'https://www.odoo.com/documentation/19.0/applications/finance/accounting/bank/transactions.html' },
+  odoo: { name: 'Odoo', takes: ['camt', 'csv'], camt: ['053'], src: 'https://www.odoo.com/documentation/19.0/applications/finance/accounting/bank/transactions.html' },
   erpnext: { name: 'ERPNext', takes: ['csv'], src: 'https://github.com/frappe/erpnext/blob/version-16/erpnext/accounts/doctype/bank_statement_import/bank_statement_import.py' },
-  manager: { name: 'Manager', takes: ['camt', 'mt940', 'csv'], one: true, src: 'https://forum.manager.io/t/discontinuation-of-mt940-at-rabobank/69810' },
-  moneybird: { name: 'Moneybird', takes: ['camt', 'mt940'], only053: true, nl: true, src: 'https://www.moneybird.nl/helpcenter/nl/articles/207567-transactiebestand-uploaden' },
-  snelstart: { name: 'SnelStart', takes: ['camt', 'mt940'], only053: true, days: 100, src: 'https://kennispleinweb.snelstart.nl/nl/bankafschriften-handmatig-inlezen-in-snelstart-web' },
+  manager: { name: 'Manager', takes: ['camt', 'mt940', 'csv'], one: true, camt: ['052', '053'], src: 'https://guides.manager.io/banking/import-bank-statements/' },
+  moneybird: { name: 'Moneybird', takes: ['camt', 'mt940'], camt: ['053'], nl: true, src: 'https://www.moneybird.nl/helpcenter/nl/articles/207567-transactiebestand-uploaden' },
+  snelstart: { name: 'SnelStart', takes: ['camt', 'mt940'], camt: ['053'], days: 100, src: 'https://kennispleinweb.snelstart.nl/nl/bankafschriften-handmatig-inlezen-in-snelstart-web' },
   quickbooks: { name: 'QuickBooks Online', takes: ['csv'], rows: 999, bytes: 340_000, src: 'https://quickbooks.intuit.com/learn-support/en-global/help-article/import-transactions/manually-upload-transactions-quickbooks-online/L0rE9OXBz_ROW_en' },
   xero: { name: 'Xero', takes: ['csv'], one: true, rows: 99_999, src: 'https://central.xero.com/0/article/Import-a-CSV-bank-statement' },
   lexware: { name: 'Lexware Office', takes: ['csv'], bytes: 4_900_000, src: 'https://help.lexware.de/de-form/articles/548881-umsatze-per-csv-datei-importieren' },
@@ -17,22 +17,40 @@ export const PROGRAMS = {
 const key = (r) => `${r.account}|${r.ccy}`, DATE = /^\d{4}-\d\d-\d\d$/;
 const groupBy = (list, f) => { const m = new Map(); for (const x of list) { const k = f(x); m.has(k) ? m.get(k).push(x) : m.set(k, [x]); } return m; };
 
-/** A CSV has no opening and closing balance, but a balance column proves the same thing row by row. Works in both directions: banks list newest first or last. */
+/** A CSV has no opening and closing balance, but a balance column proves the same thing row by row. */
+const total = (r) => r.cent + (r.fee || 0), before = (r) => r.balance - total(r), breaks = (l) => l.slice(1).flatMap((r, i) => (l[i].balance === before(r) ? [] : [[l[i], r, before(r) - l[i].balance]]));
+/** The rows of each day put in the order of their balances, for a bank that lists one day in another order. Every booking leads from one balance to the next; `list` runs from old to new. */
+function byBalance(list) {
+  const out = []; let at = null;
+  for (const day of groupBy(list, (r) => r.date).values()) {
+    const next = new Map(), extra = new Map(), step = (k, d) => extra.set(k, (extra.get(k) || 0) + d); for (const r of [...day].reverse()) { const k = before(r); next.has(k) ? next.get(k).push(r) : next.set(k, [r]); step(k, 1); step(r.balance, -1); }
+    // Start where the day before ended, else where a piece starts that nothing leads to.
+    const starts = [at, ...day.map(before).filter((k) => extra.get(k) > 0), ...day.map(before)];
+    for (const k of starts) while (next.get(k)?.length) {
+      const stack = [[k, null]], path = []; while (stack.length) { const l = next.get(stack.at(-1)[0]); if (l?.length) { const r = l.pop(); stack.push([r.balance, r]); } else { const [, r] = stack.pop(); if (r) path.push(r); } }
+      out.push(...path.reverse()); if (extra.get(k) > 0) { extra.set(k, extra.get(k) - 1); if (!extra.get(k)) break; }
+    }
+    at = out.at(-1).balance;
+  }
+  return out;
+}
+/** The rows from old to new. Banks list newest first or last, and sometimes the days one way and the bookings within a day the other way. "No gap" always means: this order exists, it follows the dates and every balance leads to the next. */
+function inOrder(list) {
+  const back = [...list].reverse(), rises = (l) => l.every((r, i) => !i || l[i - 1].date <= r.date), dated = list.every((r) => DATE.test(r.date)), fewest = (ways) => ways.map((l) => [breaks(l).length, l]).reduce((a, b) => (b[0] < a[0] ? b : a));
+  const one = list.every((r) => r.date === list[0].date), as = dated && !one && rises(list), des = dated && !one && rises(back), byDay = (l) => [...l].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const best = fewest([...(des ? [] : [list]), ...(as ? [] : [back]), ...(dated ? [byDay(list), byDay(back)] : [])]);
+  // One break in the bank's own order is a missing piece. Putting the pieces the other way round would hide it.
+  return best[0] > 1 && dated ? fewest([best[1], byBalance(byDay(best[1]))])[1] : best[1];
+}
 function fromBalances(rows) {
   const statements = [], gaps = [];
   for (const list of groupBy(rows.filter((r) => !r.status && !r.isFee), key).values()) {
-    const { account, ccy } = list[0], total = (r) => r.cent + (r.fee || 0), sum = list.reduce((a, r) => a + total(r), 0), days = list.map((r) => r.date).filter((d) => DATE.test(d)).sort();
+    const { account, ccy } = list[0], sum = list.reduce((a, r) => a + total(r), 0), days = list.map((r) => r.date).filter((d) => DATE.test(d)).sort();
     const s = { account, ccy, open: null, close: null, sum, sig: list.length > 1 ? list.map((r) => [r.date, r.cent, r.name, r.text].join('~')).join('|') : '', from: days[0] || '', to: days.at(-1) || '', end: days.at(-1) || '' };
     if (list.every((r) => r.balance !== null)) {
-      const off = (before, after) => after.balance - before.balance - total(after), up = [], down = [];
-      for (let i = 1; i < list.length; i++) { const a = off(list[i - 1], list[i]), b = off(list[i], list[i - 1]); if (a) up.push([list[i - 1], list[i], a]); if (b) down.push([list[i], list[i - 1], b]); }
-      const asc = up.length <= down.length, bad = asc ? up : down, [start, stop] = asc ? [list[0], list.at(-1)] : [list.at(-1), list[0]];
-      // Every booking leads from one balance to the next. Without gaps they form one path, in whatever order the bank lists them; every extra starting point is a missing piece.
-      const node = new Map(), step = (k, d) => node.set(k, (node.get(k) || 0) + d); for (const r of list) { step(r.balance - total(r), 1); step(r.balance, -1); }
-      const from = [...node].filter(([, d]) => d > 0), to = [...node].filter(([, d]) => d < 0), holes = Math.max(0, from.reduce((n, [, d]) => n + d, 0) - 1);
-      if (!holes) { s.open = from[0]?.[0] ?? start.balance - total(start); s.close = to[0]?.[0] ?? stop.balance; }
-      else if (holes <= Math.max(1, list.length / 2)) { s.open = start.balance - total(start); s.close = stop.balance; s.sum = s.close - s.open; for (const [a, b, cent] of bad) gaps.push({ account, ccy, from: a.date, to: b.date, cent, rows: [a, b] }); }
-      else s.loose = true;
+      const l = inOrder(list), bad = breaks(l);
+      if (bad.length > Math.max(1, list.length / 2)) s.loose = true;
+      else { s.open = before(l[0]); s.close = l.at(-1).balance; s.sum = s.close - s.open; for (const [a, b, cent] of bad) gaps.push({ account, ccy, from: a.date, to: b.date, cent, rows: [a, b] }); }
     }
     statements.push(s);
   }
@@ -46,8 +64,8 @@ function read(input) {
 /** The closing balance of one statement is the opening balance of the next. Statements of one day can be listed in either order. */
 function chain(list) {
   const known = list.filter((s) => s.open !== null && s.close !== null), sort = (l) => l.sort((a, b) => (a.end < b.end ? -1 : a.end > b.end ? 1 : 0));
-  const breaks = (l) => l.slice(1).flatMap((s, i) => (l[i].close === s.open ? [] : [{ account: s.account, ccy: s.ccy, from: l[i].to, to: s.from, cent: s.open - l[i].close, rows: [] }]));
-  const one = breaks(sort([...known])), two = breaks(sort([...known].reverse())); return two.length < one.length ? two : one;
+  const jumps = (l) => l.slice(1).flatMap((s, i) => (l[i].close === s.open ? [] : [{ account: s.account, ccy: s.ccy, from: l[i].to, to: s.from, cent: s.open - l[i].close, rows: [] }]));
+  const one = jumps(sort([...known])), two = jumps(sort([...known].reverse())); return two.length < one.length ? two : one;
 }
 const ODD = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffd]|\u00c3[\u0080-\u00bf\u0192\u201a-\u2030\u0152\u0153\u0160\u0161\u0178\u017d\u017e]|\u00e2\u201a\u00ac|\u00e2\u20ac/;
 
@@ -67,19 +85,26 @@ export function checkBankFiles(files) {
   for (const s of all) { const k = s.open === null && s.sig ? key(s) + s.sig : s.open === null || (!s.sum && s.open === s.close) ? Symbol('one') : [s.account, s.ccy, s.open, s.close, s.sum, s.from, s.to].join('|'); if (seen.has(k)) seen.get(k).again = (seen.get(k).again || 1) + 1; else { seen.set(k, s); statements.push(s); } }
   const twice = statements.filter((s) => s.again); add('twice', 'bad', twice, { statements: twice });
   const off = statements.filter((s) => s.open !== null && s.close !== null && s.sum !== null && s.open + s.sum !== s.close); add('balance', 'bad', off, { statements: off.map((s) => ({ ...s, diff: s.close - s.open - s.sum })) });
-  const jumps = [...groupBy(statements, key).values()].flatMap(chain), early = (g) => g.from && g.to && g.to < g.from, over = jumps.filter(early), gaps = [...parts.flatMap((p) => p.gaps), ...jumps.filter((g) => !early(g))]; if (gaps.length) findings.push({ code: 'gap', level: 'bad', rows: gaps.flatMap((g) => g.rows), n: gaps.length, gaps });
+  // Exactly the same booking twice. A different bank reference proves that they are two payments.
+  const same = twice.length ? [] : [...groupBy(booked.filter((r) => !r.isFee && r.cent), (r) => [key(r), r.date, r.cent, r.name, r.iban, r.text, r.ref, r.bank || '', r.balance ?? ''].join('|')).values()].filter((l) => l.length > 1), when = (r) => r.date || r.value;
+  // Files that share days: the same bookings are in both. That can be one booking on one day.
+  const both = same.filter((l) => new Set(l.map((r) => r.file)).size > 1), shared = new Set(both.map((l) => `${key(l[0])}|${when(l[0])}`));
+  const jumps = [...groupBy(statements, key).values()].flatMap(chain), early = (g) => g.from && g.to && (g.to < g.from || (g.to === g.from && shared.has(`${key(g)}|${g.to}`))), over = jumps.filter(early), gaps = [...parts.flatMap((p) => p.gaps), ...jumps.filter((g) => !early(g))];
+  // Balances that follow each other prove that one equal booking in two files is two payments. Without balances it is an overlap when one of the files holds nothing else on the days they share.
+  const alone = (l) => {
+    const [a, b] = [...groupBy(booked.filter((r) => !r.isFee && key(r) === key(l[0]) && DATE.test(when(r))), (r) => r.file)].filter(([f]) => l.some((r) => r.file === f)).map(([, x]) => x.sort((p, q) => (when(p) < when(q) ? -1 : 1))); if (!a || !b || statements.every((s) => s.account !== l[0].account || s.open !== null)) return false;
+    const from = [when(a[0]), when(b[0])].sort()[1], to = [when(a.at(-1)), when(b.at(-1))].sort()[0]; return [a, b].some((x) => x.filter((r) => when(r) >= from && when(r) <= to).every((r) => l.includes(r)));
+  }; if (gaps.length) findings.push({ code: 'gap', level: 'bad', rows: gaps.flatMap((g) => g.rows), n: gaps.length, gaps });
   const loose = statements.filter((s) => s.loose); add('column', 'look', loose);
   add('nodate', 'bad', booked.filter((r) => !DATE.test(r.date || r.value)));
+  const per = groupBy(statements, (s) => s.account), wrong = new Set([...off, ...gaps, ...over, ...loose].map(key));
   const accounts = [...groupBy(rows, key).values()].map((l) => {
-    const st = statements.filter((s) => key({ account: s.account, ccy: s.ccy || l[0].ccy }) === key(l[0])), b = l.filter((r) => r.status !== 'pending'), days = b.map((r) => r.date || r.value).filter((d) => DATE.test(d)).sort(), known = st.filter((s) => s.open !== null && s.close !== null && s.sum !== null).sort((x, y) => (x.end < y.end ? -1 : x.end > y.end ? 1 : 0));
-    const bad = [...off, ...gaps, ...over, ...loose].some((g) => g.account === l[0].account && g.ccy === l[0].ccy), sum = (f) => b.filter(f).reduce((a, r) => a + r.cent, 0);
+    const st = (per.get(l[0].account) || []).filter((s) => (s.ccy || l[0].ccy) === l[0].ccy), b = l.filter((r) => r.status !== 'pending'), days = b.map((r) => r.date || r.value).filter((d) => DATE.test(d)).sort(), known = st.filter((s) => s.open !== null && s.close !== null && s.sum !== null).sort((x, y) => (x.end < y.end ? -1 : x.end > y.end ? 1 : 0));
+    const bad = wrong.has(key(l[0])), sum = (f) => b.filter(f).reduce((a, r) => a + r.cent, 0);
     return { account: l[0].account, ccy: l[0].ccy, count: b.filter((r) => !r.isFee).length, in: sum((r) => r.cent > 0), out: sum((r) => r.cent < 0), from: days[0] || '', to: days.at(-1) || '', open: known[0]?.open ?? null, close: known.at(-1)?.close ?? null, balance: bad ? 'off' : known.length && known.length === st.length ? 'ok' : 'none' };
   });
   if (accounts.length > 1) findings.push({ code: 'accounts', level: 'look', rows: [], n: accounts.length });
-  // Exactly the same booking twice. A different bank reference proves that they are two payments.
-  const same = twice.length ? [] : [...groupBy(booked.filter((r) => !r.isFee && r.cent), (r) => [key(r), r.date, r.cent, r.name, r.iban, r.text, r.ref, r.bank || '', r.balance ?? ''].join('|')).values()].filter((l) => l.length > 1);
-  // Files that share days: the same bookings are in both.
-  const both = same.filter((l) => new Set(l.map((r) => r.file)).size > 1), lap = !twice.length && (over.length || both.length > 1); if (lap) findings.push({ code: 'overlap', level: 'bad', rows: both.map((l) => l[0]), n: both.length || over.length, gaps: over });
+  const lap = !twice.length && (over.length || both.length > 1 || (both.length === 1 && alone(both[0]))); if (lap) findings.push({ code: 'overlap', level: 'bad', rows: both.map((l) => l[0]), n: both.length || over.length, gaps: over });
   add('double', 'look', (lap ? same.filter((l) => !both.includes(l)) : same).flat());
   const named = new Set(parts.filter((p) => p.named).map((p) => p.name)), real = booked.filter((r) => named.has(r.file) && !r.isFee);
   add('nodesc', 'look', real.filter((r) => !r.text || r.empty));
@@ -90,26 +115,28 @@ export function checkBankFiles(files) {
   return { formats: [...new Set(parts.map((p) => p.format))], versions: [...new Set(parts.map((p) => p.version).filter(Boolean))], count: booked.filter((r) => !r.isFee).length, from: days[0] || '', to: days.at(-1) || '', accounts, rows, findings, noname: real.filter((r) => !r.name).length };
 }
 
+const LAND = /^[A-Z]{2}\d\d/;
 /** Will this program take the file? -> {ok: true | false | null (cannot tell), reasons: [code...], make: 'csv' | 'split' | null, not: [accounts it refuses, also in a file of their own]}. Nothing is made from a file that is cut off or has bookings in it twice. The codes are explained in the page and in the tool. */
 export function checkFor(report, id) {
   const p = PROGRAMS[id], has = (c) => report.findings.some((f) => f.code === c), reasons = [], csv = p.takes.includes('csv'), native = report.formats.every((f) => p.takes.includes(f));
   if (!native) reasons.push(id === 'erpnext' && report.formats.includes('mt940') ? 'erp15' : 'format');
   else if (report.formats.includes('csv')) reasons.push('columns');
-  if (p.only053 && report.versions.some((v) => /camt\.05[24]/.test(v))) reasons.push('only053');
+  if (p.camt && report.versions.some((v) => /camt\./.test(v) && !p.camt.some((k) => v.includes(`camt.${k}`)))) reasons.push(p.camt.length > 1 ? 'no054' : 'only053');
   // Rules about one account. With several accounts in the file, the others can still go in after splitting.
-  const mt = report.formats.includes('mt940'), RULE = { nlbank: (a) => p.nl && mt && /^[A-Z]{2}\d\d/.test(a.account) && !a.account.startsWith('NL'), ccy: (a) => a.ccy !== 'EUR' && (id === 'snelstart' || (id === 'moneybird' && mt)), rabo: (a) => id === 'snelstart' && mt && /^NL\d\dRABO/.test(a.account) };
+  const mt = report.formats.includes('mt940'), RULE = { nlbank: (a) => p.nl && mt && LAND.test(a.account) && !a.account.startsWith('NL'), ccy: (a) => a.ccy !== 'EUR' && (id === 'snelstart' || (id === 'moneybird' && mt)), rabo: (a) => id === 'snelstart' && mt && /^NL\d\dRABO/.test(a.account) };
   const not = report.accounts.filter((a) => Object.values(RULE).some((f) => f(a))); for (const [c, f] of Object.entries(RULE)) if (report.accounts.some(f)) reasons.push(c);
+  if (p.nl && mt && report.accounts.some((a) => !LAND.test(a.account))) reasons.push('nlmaybe'); // no IBAN in the file, so the country of the bank is not in there
   if (p.one && report.accounts.length > 1) reasons.push('one');
   if (id === 'lexware' && (has('nodesc') || report.noname)) reasons.push('empty');
   if (id === 'manager' && report.rows.some((r) => r.empty)) reasons.push('oldmanager');
   if (p.rows && report.accounts.some((a) => a.count > p.rows)) reasons.push('rows');
   if (p.days && report.from && (Date.parse(report.to) - Date.parse(report.from)) / 864e5 > p.days) reasons.push('long');
-  const bad = report.findings.some((f) => f.level === 'bad'), refused = reasons.some((r) => ['format', 'only053'].includes(r)) || not.length === report.accounts.length;
-  return { ok: !bad && reasons.length === 1 && reasons[0] === 'columns' ? null : !reasons.length && !bad, reasons, make: ['cut', 'twice', 'overlap'].some(has) ? null : csv ? 'csv' : report.accounts.length > 1 && !refused ? 'split' : null, not: not.map((a) => a.account) };
+  const bad = report.findings.some((f) => f.level === 'bad'), refused = reasons.some((r) => ['format', 'only053', 'no054'].includes(r)) || not.length === report.accounts.length;
+  return { ok: !bad && reasons.length && reasons.every((r) => r === 'columns' || r === 'nlmaybe') ? null : !reasons.length && !bad, reasons, make: ['cut', 'twice', 'overlap'].some(has) ? null : csv ? 'csv' : new Set(report.accounts.map((a) => a.account)).size > 1 && !refused ? 'split' : null, not: not.map((a) => a.account) };
 }
 
 /** An account in a file name: only when it looks like an account number, so a name or a sentence in that column never ends up there. */
-export const isAccount = (a) => { const s = cleanIban(a); return s.length <= 34 && /^[A-Z]{0,4}\d[A-Z0-9]*$/.test(s) && s.replace(/\D/g, '').length >= 4 && s.replace(/\D/g, '').length * 2 >= s.length - 8; };
+export const isAccount = (a) => { const s = cleanIban(a).replace(/\//g, ''), n = s.replace(/\D/g, '').length; return s.length <= 34 && /^[A-Z]{0,2}\d[A-Z0-9]*$/.test(s) && n >= 6 && n * 2 >= s.length - 8; };
 const inName = (a) => (isAccount(a) ? cleanIban(a).replace(/[^A-Z0-9]/g, '') : 'account');
 /** Two files with the same name get a number, so nothing is lost when they are saved. */
 export const unique = (files) => { const n = new Map(); return files.map((f) => { const k = (n.get(f.name) || 0) + 1; n.set(f.name, k); return k > 1 ? { ...f, name: f.name.replace(/(\.\w+)$/, `_${k}$1`) } : f; }); };
@@ -123,8 +150,8 @@ const LAYOUT = {
   lexware: { sep: ';', head: ['Buchungsdatum', 'Auftraggeber/Empfänger', 'Verwendungszweck', 'Betrag'], row: (r) => [eu(r.day).join('.'), r.name || 'Unbekannt', r.label, amount(r.cent).replace('.', ',')], none: 'Ohne Verwendungszweck' },
 };
 // A cell that starts with = + - @ would run as a formula when somebody opens the file in Excel. A space in front keeps it text and importers trim it.
-// The same after ; and , inside a text: Excel splits there when the computer uses the other separator.
-const cell = (v, sep) => { const s = String(v ?? '').replace(/[\r\n\t]+/g, ' ').replace(/^(?=[=+@]|-(?!\d+[.,]\d\d$))|(?<=[;,])(?=[=+@-])/g, ' '); return s.includes(sep) || /["]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+// The same after ; and , inside a text, also with quotes or spaces in between: Excel splits there when the computer uses the other separator.
+const cell = (v, sep) => { const s = String(v ?? '').replace(/[\r\n\t]+/g, ' ').replace(/^(?=[=+@]|-(?!\d+[.,]\d\d$))|(?=[=+@-])(?<=[;,][\s"']*)/g, ' '); return s.includes(sep) || /["]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 /** One CSV per account and currency in the columns of that program: [{name, text, rows}]. perFile splits further; limits of the program itself always count. Not booked and 0.00 rows stay out. */
 export function makeCsv(report, id, { perFile = 0 } = {}) {
   const l = LAYOUT[id], p = PROGRAMS[id], sep = l.sep || ',', max = Math.min(perFile || Infinity, p.rows || Infinity), size = (s) => new TextEncoder().encode(s).length, files = [];
@@ -143,8 +170,9 @@ export function makeCsv(report, id, { perFile = 0 } = {}) {
 export function splitByAccount(input) {
   const text = decode(input), out = new Map(), put = (a, s) => out.set(a, (out.get(a) || '') + s);
   if (/<(?:[\w-]+:)?BkToCstmr/.test(text)) {
-    const ends = [...text.matchAll(/<(\/?)(?:[\w-]+:)?(?:Stmt|Rpt|Ntfctn)>/g)]; if (!ends.length || !ends.at(-1)[1]) return []; // cut off
-    const hits = [...text.matchAll(/<((?:[\w-]+:)?(?:Stmt|Rpt|Ntfctn))>[\s\S]*?<\/\1>\s*/g)]; if (!hits.length) return [];
+    const ends = [...text.matchAll(/<(\/?)((?:[\w-]+:)?(?:Stmt|Rpt|Ntfctn))>\s*/g)]; if (!ends.length || !ends.at(-1)[1]) return []; // cut off
+    // Every opening tag with the first closing tag of the same name. An opening tag without one is skipped at once, so a crafted file does not keep this busy.
+    const last = new Map(ends.map((e, i) => (e[1] ? [e[2], i] : ['', -1]))), hits = []; for (let i = 0; i < ends.length; i++) { const [, shut, name] = ends[i]; if (shut || !(last.get(name) > i)) continue; let j = i + 1; while (!ends[j][1] || ends[j][2] !== name) j++; hits.push({ index: ends[i].index, 0: text.slice(ends[i].index, ends[j].index + ends[j][0].length) }); i = j; } if (!hits.length) return [];
     const before = text.slice(0, hits[0].index).replace(/^(\ufeff?<\?xml[^>]*encoding=["'])[^"']+/i, '$1UTF-8'), after = text.slice(hits.at(-1).index + hits.at(-1)[0].length);
     for (const h of hits) put(camtRows(`<Document><BkToCstmrStmt>${h[0]}</BkToCstmrStmt></Document>`).accounts[0] || 'bank', h[0]);
     return [...out].map(([account, s]) => ({ account, name: `camt-${inName(account)}.xml`, text: before + s + after }));

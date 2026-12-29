@@ -156,7 +156,7 @@ export function parseCsv(text, sep) {
     else if (c === '"' && !cell) q = true;
     else if (c === sep) { rows.at(-1).push(cell); cell = ''; }
     else if (c === '\n' && !cell.trim() && !rows.at(-1).length) { cell = ''; rows.at(-1).line = line; } // an empty line
-    else if (c === '\n') { rows.at(-1).push(cell.replace(/\r$/, '')); cell = ''; rows.push(row()); }
+    else if (c === '\n') { rows.at(-1).push(cell.replace(/\r$/, '')); cell = ''; if (rows.push(row()) > 1e6) throw new Error('rows'); }
     else cell += c;
   }
   rows.at(-1).push(cell.replace(/\r$/, ''));
@@ -191,7 +191,7 @@ function headless(rows) {
   const r = rows[0], cents = (s) => Math.round(Number(String(s).replace(/\.(?=\d{3}\b)/g, '').replace(',', '.')) * 100);
   if (r.length >= 7 && /^(debet|credit)$/i.test(r[3]) && NUMBER.test(r[2])) return { amount: 2, dir: 3, date: 0, account: 1, names: [4], iban: 5, texts: [7] }; // Triodos
   if (r.length >= 17 && /^[A-Z]{3}$/.test(r[7]) && /^[A-Z]{3}$/.test(r[9]) && NUMBER.test(r[10])) return { amount: 10, date: 0, ccy: [9], account: 1, iban: 2, names: [3], texts: [17] }; // ASN, SNS
-  if (r.length >= 8 && /^[A-Z]{3}$/.test(r[1]) && /^\d{8}$/.test(r[2]) && cents(r[4]) - cents(r[3]) === cents(r[6])) return { amount: 6, date: 2, ccy: [1], account: 0, balance: 4, texts: [7] }; // ABN AMRO (tab)
+  if (r.length >= 8 && /^[A-Z]{3}$/.test(r[1]) && /^\d{8}$/.test(r[2]) && cents(r[4]) - cents(r[3]) === cents(r[6])) return { amount: 6, date: 2, ccy: [1], account: 0, balance: 4, texts: [7], skip: [3, 5] }; // ABN AMRO (tab)
   return null;
 }
 const NOT_BOOKED = /vorgemerkt|pending|revert|declin|failed|cancel|refunded|denied|expired|on hold|geweigerd|geannuleerd|refus|storniert/i;
@@ -200,19 +200,22 @@ const NOT_BOOKED = /vorgemerkt|pending|revert|declin|failed|cancel|refunded|deni
  * status is '' for a booking, 'pending' for not booked or refused. unread = rows with a date but no amount. Throws 'columns' when no amount column is recognised.
  */
 export function csvTable(text) {
-  let best = null;
+  // The first part of the file tells the separator and the heading; after that the whole file is read once.
+  let best = null; const start = text.length > 2e5 ? text.slice(0, 2e5) : text;
   for (const sep of [';', ',', '\t']) {
-    const rows = parseCsv(text, sep);
+    const rows = parseCsv(start, sep);
     for (let i = 0; i < Math.min(rows.length, 40); i++) {
       const c = heading(rows, i);
-      if (c) { if (!best || rows[i].length > best.width) best = { c, rows: rows.slice(i + 1), width: rows[i].length }; break; }
+      if (c) { if (!best || rows[i].length > best.width) best = { c, sep, from: i + 1, width: rows[i].length }; break; }
     }
-    if (!best && rows.length) { const c = headless(rows); if (c) best = { c, rows, width: 0 }; }
+    if (!best && rows.length) { const c = headless(rows); if (c) best = { c, sep, from: 0, width: 0 }; }
   }
   if (!best) throw new Error('columns');
-  const { c, rows } = best, cell = (r, i) => (i >= 0 ? (r[i] || '').trim() : ''), at = (r, i) => cell(r, i ?? -1), money = (s) => (/^[+-]?0+([.,]0+)?$/.test(s) ? 0 : signed(s));
+  const { c } = best, rows = parseCsv(text, best.sep).slice(best.from), cell = (r, i) => (i >= 0 ? (r[i] || '').trim() : ''), at = (r, i) => cell(r, i ?? -1), money = (s) => (/^[+-]?0+([.,]0+)?$/.test(s) ? 0 : signed(s));
   // 12/28/2026 can only be American; then the whole file is.
   const slash = rows.map((r) => /^(\d{1,2})\/(\d{1,2})\/\d{4}/.exec(at(r, c.date))).filter(Boolean), us = slash.some((m) => +m[2] > 12) && !slash.some((m) => +m[1] > 12);
+  // `all` is where an invoice number is looked for: dates, amounts and balances are not part of that.
+  const skip = new Set([c.amount, c.credit, c.debit, c.balance, c.fee, c.net, c.date, c.account, ...(c.skip || []), ...(c.head || []).flatMap((k, i) => (/datum|\bdate\b|buchungstag|valuta|wertstellung| on$|amount|betrag|bedrag|saldo|balance/.test(k) ? [i] : []))]);
   const out = [], unread = [], names = c.names || [], own = (k, re) => re.test(c.head?.[k] || '');
   rows.forEach((r, k) => {
     let cent = c.amount >= 0 ? money(cell(r, c.amount)) : null, ccy = (c.ccy || []).map((i) => cell(r, i)).find((x) => /^[A-Z]{3}$/.test(x) && x !== 'EUR') || 'EUR', fee = 0;
@@ -226,7 +229,7 @@ export function csvTable(text) {
     // Money that only moves between your own Wise balances, or a PayPal line that does not change the balance, is not a payment.
     const status = NOT_BOOKED.test(at(r, c.state)) || (c.wise && /neutral/i.test(at(r, c.dir))) || /memo/i.test(at(r, c.memo)) ? 'pending' : '';
     const side = names.filter((i) => own(i, cent < 0 ? /payee|target|empf|beg/ : /payer|source|auftrag|pflichtig/)), name = [...side, ...names.filter((i) => !own(i, cent < 0 ? /payer|source|pflichtig/ : /payee|target|zahlungsempf/))].map((i) => cell(r, i)).find(Boolean) || '';
-    const texts = (c.texts || []).map((i) => cell(r, i)).filter(Boolean), row = { nr: k + 1, line: r.line, date, value: date, cent, ccy, name, iban: cleanIban(at(r, c.iban)), text: tidy([...new Set(texts)].join(' ')), ref: '', account: at(r, c.account), status, balance: money(at(r, c.balance)), all: r.join(' ').replace(/\s+/g, ' ').trim() };
+    const texts = (c.texts || []).map((i) => cell(r, i)).filter(Boolean), row = { nr: k + 1, line: r.line, date, value: date, cent, ccy, name, iban: cleanIban(at(r, c.iban)), text: tidy([...new Set(texts)].join(' ')), ref: '', account: at(r, c.account), status, balance: money(at(r, c.balance)), all: r.filter((_, i) => !skip.has(i)).join(' ').replace(/\s+/g, ' ').trim() };
     if (fee && !status) row.fee = fee;
     out.push(row);
     if (row.fee) out.push({ ...row, cent: fee, name: '', iban: '', text: `Fee ${row.text || row.name}`.trim(), all: '', balance: null, fee: 0, isFee: true });
@@ -357,24 +360,26 @@ export function readBankFile(input) {
   const rows = csvRows(text);
   return { format: 'csv', count: rows.length, credits: rows.filter((r) => r.cent > 0) };
 }
+// 2026-12 is not found in the date 2026-12-05. A reference that is a date itself is looked for in the whole text.
+const DAY = '(?:(?:19|20)\\d\\d([-./])(?:0?[1-9]|1[0-2])\\1(?:0?[1-9]|[12]\\d|3[01])|(?:0?[1-9]|[12]\\d|3[01])([-./])(?:0?[1-9]|[12]\\d|3[01])\\2(?:19|20)\\d\\d)', DAYS = new RegExp(`(?<![A-Z0-9][-.]?)${DAY}(?![-.]?(?!T\\d\\d:)[A-Z0-9])`, 'g'), ISDAY = new RegExp(`^${DAY}$`);
 /**
  * Ticks off open invoices [{id, ref, cent}]. Reference and amount = 'paid'; reference with another amount = 'check'; only the same amount = 'maybe'.
  * One payment can name several invoices: those are 'paid' only when the money covers all of them exactly, otherwise 'check' with shared: true.
  */
 export function match(open, credits) {
-  const flat = (s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, ''), names = new Map(), out = [], rest = [];
+  const flat = (s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, ''), names = new Map(), out = [], rest = [], look = credits.map((c) => { const all = String(c.text).toUpperCase(); return { c, all, text: all.replace(DAYS, ' XX '), rfs: findRf(c.text), flat: flat(all) }; });
   const found = open.map((b) => {
     const rf = validRf(b.ref) ? flat(b.ref) : '', key = flat(b.ref ?? '');
     // Your own invoice number: spaces and dashes may differ, but 2026-11 is not 2026-118.
     const own = !rf && key.length >= 5 && new RegExp((/^\d/.test(key) ? '(?<!\\d)' : '') + [...key].join('[^A-Z0-9]*') + (/\d$/.test(key) ? '(?!\\d)' : ''));
-    const hits = credits.filter((c) => (rf ? findRf(c.text).includes(rf) || flat(c.text).includes(rf) : own && own.test(String(c.text).toUpperCase())));
-    hits.forEach((c) => names.set(c, [...(names.get(c) || []), b])); return { b, hits };
+    const day = ISDAY.test(String(b.ref ?? '').trim()), hits = look.filter((l) => (rf ? l.rfs.includes(rf) || l.flat.includes(rf) : own && own.test(day ? l.all : l.text))).map((l) => l.c);
+    for (const c of hits) names.has(c) ? names.get(c).push(b) : names.set(c, [b]); return { b, hits };
   });
   const sum = (l) => l.reduce((a, c) => a + c.cent, 0), mine = new Map(found.map((f) => [f.b, f])), done = new Set();
   for (const f of found) {
     if (!f.hits.length) { rest.push(f.b); continue; } if (done.has(f.b)) continue;
     // Everything that hangs together through payments that name more than one invoice.
-    const group = new Set([f.b]), money = new Set(); for (const b of group) for (const c of mine.get(b).hits) { money.add(c); names.get(c).forEach((o) => group.add(o)); }
+    const group = new Set([f.b]), money = new Set(); for (const b of group) for (const c of mine.get(b).hits) if (!money.has(c)) { money.add(c); names.get(c).forEach((o) => group.add(o)); }
     const all = sum([...money]) === sum([...group]);
     for (const b of group) {
       const { hits } = mine.get(b), alone = sum(hits.filter((c) => names.get(c).length === 1)), shared = group.size > 1, paid = shared ? all || alone === b.cent : alone === b.cent; done.add(b);

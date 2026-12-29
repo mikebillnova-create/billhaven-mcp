@@ -66,7 +66,7 @@ The file does not pay anything. You upload it to your online bank and approve it
 - Do two files overlap, so that days would go in twice?
 - Is a CAMT or MT940 file cut off, or are letters broken? For a CSV we cannot see that it is cut off.
 
-Name your program and it also says if that program takes the file: Odoo, ERPNext, Manager, Moneybird, SnelStart, QuickBooks Online, Xero or Lexware Office. With `save_in` it writes a CSV in the columns of that program, or one file per account. We took the rules from the help pages and the source code of those programs on 29 December 2026; if you name a program, the answer links to the page. For a CSV from your bank it says that it cannot tell if the program knows those columns. It writes nothing from files that overlap, are in there twice or are cut off. We have not imported these files into any of these programs yet, so try one small file first.
+Name your program and it also says if that program takes the file: Odoo, ERPNext, Manager, Moneybird, SnelStart, QuickBooks Online, Xero or Lexware Office. With `save_in` it writes a CSV in the columns of that program, or one file per account. We took the rules from the help pages of those programs, and for ERPNext from its source code, on 29 December 2026; if you name a program, the answer links to the page. For a CSV from your bank it says that it cannot tell if the program knows those columns. It writes nothing from files that overlap, are in there twice or are cut off. We have not imported these files into any of these programs yet, so try one small file first.
 
 A CSV without a balance column cannot prove that nothing is missing. The answer says so. The answer does hold account numbers and the names of the files you gave.
 
@@ -112,7 +112,7 @@ Checked by hand against public sample files (not in this repository) in the form
 - The payment file is `pain.001.001.09`, or `.03` for banks that still ask for it. We checked files with up to 500 payments against the ISO 20022 schemas of both versions; those schemas are not in this repository. Belgian structured references and RF references go into their own field.
 - The QR code follows EPC069-12, called GiroCode in Germany and Austria. Many Dutch banking apps do not read it. Send a bill link there.
 - A code without an amount is allowed by the standard, but not every banking app accepts it. Test it before you print posters.
-- "paid" needs both the reference and the exact amount. A payment with the same amount but no reference is reported as "check".
+- "paid" needs both the reference and the exact amount. Dates and amounts in the bank file are not taken for an invoice number. A longer number that starts with yours, such as 2027-0042-2, does count as 2027-0042, so give invoices numbers of the same length. A payment with the same amount but no reference is reported as "check".
 - A correct IBAN says nothing about who owns the account. Compare the name with the bill.
 - Bookings that are still pending, and bookings in another currency than the euro, do not count as a payment.
 

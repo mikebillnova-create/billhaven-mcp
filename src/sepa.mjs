@@ -31,8 +31,9 @@ export function boom(xml) {
   const x = String(xml).replace(/^\uFEFF/, ''); if (/<!DOCTYPE|<!ENTITY/i.test(x)) throw new Error('xml');
   // Een opening zonder sluiting laat het zoeken hieronder bij elke '<' tot het eind lopen: 50 KB rommel kostte zo seconden.
   if ([['<!--', '-->'], ['<![CDATA[', ']]>'], ['<?', '?>']].some(([a, b]) => x.lastIndexOf(a) > x.lastIndexOf(b))) throw new Error('xml');
-  const top = { n: '', a: '', k: [], t: '' }, pad = [top]; let na = 0;
+  const top = { n: '', a: '', k: [], t: '' }, pad = [top]; let na = 0, n1 = 0;
   for (const m of x.matchAll(/<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<(\/?)([^\s/<>"']+)((?:\s(?:"[^"<]*"|'[^'<]*'|[^"'<>])*?)?)(\/?)>/g)) {
+    if (++n1 > 5e5) throw new Error('xml'); // geen factuur heeft een half miljoen onderdelen
     const nu = pad.at(-1); nu.t += ent(x.slice(na, m.index)); na = m.index + m[0].length;
     if (m[1] !== undefined) nu.t += m[1];
     else if (m[3]) {
@@ -41,7 +42,8 @@ export function boom(xml) {
     }
   }
   if (pad.length !== 1 || top.k.length !== 1) throw new Error('xml');
-  return top.k[0];
+  // Peppol verpakt een factuur soms in een envelop (SBDH): dan is de factuur erin wat telt.
+  return top.k[0]?.n === 'StandardBusinessDocument' ? top.k[0].k.find((y) => /^(Invoice|CreditNote|CrossIndustryInvoice)$/.test(y.n)) ?? top.k[0] : top.k[0];
 }
 const ent = (s) => s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(lt|gt|quot|apos|amp));/gi, (_, h, d, w) => (w ? { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' }[w.toLowerCase()] : String.fromCodePoint(h ? parseInt(h, 16) : +d)));
 export const alle = (e, pad) => pad.split('/').reduce((l, n) => l.flatMap((y) => y.k.filter((k) => k.n === n)), e ? [e] : []);

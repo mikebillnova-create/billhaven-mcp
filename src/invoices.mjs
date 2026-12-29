@@ -11,15 +11,16 @@ const OK = ['.xml', '.pdf'];
 
 /** The XML files embedded in a PDF. A stream object can never sit inside a compressed object, so plain searching finds them all; an encrypted PDF gives nothing. */
 export function pdfXml(bytes) {
-  const s = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString('latin1'), out = []; let past = 0, n = 0;
+  const s = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString('latin1'), out = []; let past = 0, n = 0, room = 6e7;
   for (const m of s.matchAll(/\/EmbeddedFile\b/g)) {
     // Bounded on purpose: a file made to waste time must not keep the reader busy.
-    if (m.index < past) continue; if (++n > 200) break;
+    if (m.index < past) continue; if (++n > 200 || out.length > 2 || room <= 0) break;
     const near = s.slice(m.index, m.index + 4000), st = /\bstream\r?\n/.exec(near); if (!st || near.slice(0, st.index).includes('endobj')) continue;
     const head = s.slice(Math.max(0, m.index - 4000), m.index), dict = head.slice(head.lastIndexOf(' obj') + 1) + near.slice(0, st.index);
     const from = m.index + st.index + st[0].length, end = s.indexOf('endstream', from); if (end < 0) break; past = end;
     let raw = Buffer.from(s.slice(from, end), 'latin1');
-    if (/\/FlateDecode\b/.test(dict)) try { raw = inflateSync(raw, { maxOutputLength: 2e7 }); } catch { continue; }
+    if (/\/FlateDecode\b/.test(dict)) try { raw = inflateSync(raw, { maxOutputLength: 2e7 }); } catch (e) { if (e.code === 'ERR_BUFFER_TOO_LARGE') room -= 2e7; continue; }
+    room -= raw.length;
     if (/<(?:[\w-]+:)?(CrossIndustryInvoice|Invoice|CreditNote)[\s>]/.test(raw.toString('latin1'))) out.push(new Uint8Array(raw));
   }
   return out;

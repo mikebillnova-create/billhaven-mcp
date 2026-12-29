@@ -41,7 +41,13 @@ export function qrPng(payload, scale = 8) {
 function crc(b) { let c = ~0; for (const v of b) { c ^= v; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1; } return ~c >>> 0; }
 
 /** Banks often hand out CAMT as a zip. Always returns a list of loose files. */
-export const parts = (input) => (typeof input !== 'string' && input[0] === 0x50 && input[1] === 0x4b ? Object.values(unzipSync(input, { filter: (z) => /\.(xml|csv|txt|sta|swi|940|mt940|053|c53|tab)$/i.test(z.name) && !/(^|\/)(\._|__MACOSX|readme|leesmij|liesmich)/i.test(z.name) && z.originalSize < 6e7 })) : [input]);
+export function parts(input) {
+  if (typeof input === 'string' || input[0] !== 0x50 || input[1] !== 0x4b) return [input];
+  let size = 0; return Object.values(unzipSync(input, { filter: (z) => {
+    if (!/\.(xml|csv|txt|sta|swi|940|mt940|053|c53|tab)$/i.test(z.name) || /(^|\/)(\._|__MACOSX|readme|leesmij|liesmich)/i.test(z.name)) return false;
+    if ((size += z.originalSize) > 6e7) throw new Error('The files in this zip are larger than 60 MB together'); return true;
+  } }));
+}
 /** CAMT or MT940, also zipped -> {rows, accounts} with name, account and description per booking. */
 export function statementRows(input) {
   const all = parts(input).map(rowsOne);

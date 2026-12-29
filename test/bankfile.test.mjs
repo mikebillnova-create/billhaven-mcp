@@ -42,3 +42,26 @@ test('bank check: an account number with a path in it cannot write outside the f
   for (const program of ['xero', 'moneybird']) for (const w of call({ files: [f], program, save_in: out }).structuredContent.written) assert.equal(path.dirname(w.file), out);
   assert.equal(fs.readdirSync(out).length, 4);
 });
+const csv = (n, rows, head = 'Date,Name,Description,Amount,Balance') => put(n, `${head}\n${rows.join('\n')}\n`);
+const jumps = (f) => { const r = call({ files: [f] }).structuredContent, g = r.problems.find((p) => /piece is missing/.test(p.problem)); return [r.verdict, (g?.gaps || []).map((x) => [x.from.slice(8), x.to.slice(8), x.amount])]; };
+test('bank check: a missing day is seen when the account ends where it began, and in the order the bank uses', () => {
+  const day = [['2026-12-01,X,a,100.00,100.00', '2026-12-01,X,b,50.00,150.00'], ['2026-12-02,X,c,200.00,350.00'], ['2026-12-03,X,d,-30.00,320.00', '2026-12-03,X,e,-320.00,0.00']], whole = day.flat(), gone = [day[0], day[2]];
+  for (const [n, all, less] of [['up', whole, gone.flat()], ['down', [...whole].reverse(), gone.flat().reverse()], ['mixed', [...day].reverse().flat(), [...gone].reverse().flat()]]) {
+    assert.deepEqual(jumps(csv(`${n}.csv`, all)), ['balances add up', []], n); assert.deepEqual(jumps(csv(`${n}-gone.csv`, less)), ['fix first', [['01', '03', '200.00']]], n);
+  }
+  assert.deepEqual(jumps(csv('two.csv', ['2026-12-01,X,a,10.00,510.00', '2026-12-03,X,b,-20.00,565.00', '2026-12-04,X,c,20.00,585.00', '2026-12-06,X,d,5.00,515.00']))[1], [['01', '03', '75.00'], ['04', '06', '-75.00']]);
+  assert.deepEqual(jumps(csv('jumble.csv', ['2026-12-01,X,c,30.00,60.00', '2026-12-01,X,a,10.00,10.00', '2026-12-01,X,b,20.00,30.00', '2026-12-02,X,e,1.00,63.00', '2026-12-02,X,d,2.00,62.00'])), ['balances add up', []]);
+});
+test('bank check: files that share one day overlap, and nothing is written from them', () => {
+  const pair = (n, a, b, head) => [csv(`${n}1.csv`, a, head), csv(`${n}2.csv`, b, head)], short = 'Date,Name,Description,Amount', over = (files) => { const r = call({ files }).structuredContent; return /overlap/.test(r.problems[0]?.problem) && /fix first/.test(say({ files, program: 'xero', save_in: dir })); };
+  assert.ok(over(pair('bal', ['2026-12-02,J,b,20.00,120.00', '2026-12-03,J,c,30.00,150.00'], ['2026-12-03,J,c,30.00,150.00', '2026-12-04,J,d,40.00,190.00'])));
+  assert.ok(over(pair('no', ['2026-12-02,J,b,20.00', '2026-12-03,J,c,30.00'], ['2026-12-03,J,c,30.00', '2026-12-04,J,d,40.00'], short)));
+  assert.ok(over([put('o1.xml', camt(stmt(A, 100, 130, '2026-12-03', entry('2026-12-03', 30, 'J', 'c')))), put('o2.xml', camt(stmt(A, 100, 170, '2026-12-04', entry('2026-12-03', 30, 'J', 'c'), entry('2026-12-04', 40, 'J', 'd'))))]));
+  // Two equal card payments on one day, one in each file: the balances follow each other, so they are two payments.
+  const two = call({ files: [put('p1.xml', camt(stmt(A, 100, 95, '2026-12-03', entry('2026-12-03', -5, 'Bakery', 'card')))), put('p2.xml', camt(stmt(A, 95, 90, '2026-12-03', entry('2026-12-03', -5, 'Bakery', 'card'))))] }).structuredContent; assert.deepEqual([two.verdict, two.problems[0].level], ['balances add up', 'check']);
+});
+test('bank check: only what a program says itself counts as yes, and left out rows are all counted', () => {
+  const kind = (k) => call({ files: [put(`c${k}.xml`, fs.readFileSync(good, 'utf8').replace('camt.053', `camt.${k}`))], program: 'manager' }).structuredContent.program.takes_this_file; assert.deepEqual(['052', '053', '054'].map(kind), [true, true, false]);
+  const mt = (acc) => call({ files: [put('mt.sta', `:20:1\r\n:25:${acc}\r\n:28C:1\r\n:60F:C261227EUR50,00\r\n:61:261228C20,00NTRFx\r\n:86:t\r\n:62F:C261228EUR70,00\r\n-\r\n`)], program: 'moneybird' }).structuredContent; assert.deepEqual([mt('37040044/0532013000').program.takes_this_file, mt(B).program.takes_this_file, mt('37040044/0532013000').accounts[0].account], ['cannot tell', true, '37040044/0532013000']);
+  const r = call({ files: [put('left.csv', 'Date,Account,Description,Amount\n2026-12-01,Jan 1985,x,10.00\n2026-12-02,Jan 1985,y,abc\n2026-12-03,Jan 1985,z,0.00\n')], program: 'xero', save_in: box('left') }); assert.deepEqual([r.structuredContent.left_out, r.structuredContent.written[0].rows], [2, 1]); assert.doesNotMatch(r.content[0].text, /JAN/i);
+});
