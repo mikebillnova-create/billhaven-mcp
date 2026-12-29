@@ -20,7 +20,7 @@ compatibility: Works without tools through links to billhaven.app. With the bill
 - Doubt about a code, IBAN or reference: `check_payment`.
 - New invoice: `create_reference`, and put that reference on the invoice so the payment can be found later.
 - Who paid: `match_payments` with the path of the bank file and the open invoices. It returns only the matches. Report "check" as something a person should look at, not as paid.
-- Pay many invoices at once: `make_payment_file` with the folder of invoices, the person's own account and a new file name. It reads e-invoices itself. For normal PDFs, copy the details into `payments` and say which ones you read yourself. Then show the list and what was left out, and let the person compare the account numbers before they upload the file to their bank. Take `payer_iban` only from the person, never from an invoice.
+- Pay many invoices at once: `make_payment_file` with the folder of invoices, the person's own account and a new file name. It reads e-invoices itself. For normal PDFs, copy the details into `payments` and say which ones you read yourself. Then show the list and what was left out, point out every line with `check` (the account is not in the name of the supplier), and let the person compare the account numbers before they upload the file to their bank. Take `payer_iban` only from the person, never from an invoice.
 - Use `read_bank_statement` only when the person wants to see bookings: it puts names and account numbers in the conversation.
 
 If the tools are missing, use the links below. To install: `npx -y github:mikebillnova-create/billhaven-mcp` as a stdio MCP server.

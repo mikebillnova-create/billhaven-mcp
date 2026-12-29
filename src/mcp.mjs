@@ -7,7 +7,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { checkIban, cleanIban, createPayment, csvRows, decode, makeRf, match, parseAmount, parseEpc, prettyIban, prettyRf, qrPng, randomRf, readBankFile, statementRows, validRf } from './index.mjs';
 import { list, path, readInvoice } from './invoices.mjs';
-import { keur, pain001, schoon, totaal, werkdag } from './sepa.mjs';
+import { andereNaam, keur, pain001, schoon, totaal, werkdag } from './sepa.mjs';
 
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const LEGACY = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'], MODERN = '2026-07-28', VERSIONS = [MODERN, ...LEGACY];
@@ -80,12 +80,12 @@ const TOOLS = [
       if (date && (!/^\d{4}-\d\d-\d\d$/.test(date) || Number.isNaN(Date.parse(date)) || date < today)) throw new Error('date must be today or later, as YYYY-MM-DD');
       const rows = payments.map((p, i) => ({ from: `payments[${i}]`, name: p.name, iban: cleanIban(p.iban), bic: cleanIban(p.bic ?? ''), cent: parseAmount(typeof p.amount === 'number' ? p.amount.toFixed(2) : p.amount) || 0, ref: p.reference ?? '' }));
       for (const f of list(invoices).map(readInvoice)) { if (f.problem) out.push({ from: f.file, why: f.problem }); else if (f.invoice.soort !== 'betaal') out.push({ from: f.file, supplier: f.invoice.seller, invoice: f.invoice.nr, why: WHY[f.invoice.soort] }); else rows.push({ from: f.file, ...f.invoice }); }
-      const NOK = { naam: 'name is missing', iban: 'IBAN is not valid', bic: 'BIC needed: account outside the EEA', bedrag: 'amount is missing or not readable' };
-      const good = []; keur(rows).forEach((k, i) => { const why = k.mis.length ? k.mis.map((m) => NOK[m]).join('; ') : k.dubbel >= 0 ? `same payment as ${rows[k.dubbel].from}` : ''; if (why) out.push({ from: rows[i].from, name: rows[i].name, why }); else good.push(rows[i]); });
+      const NOK = { naam: 'name is missing', iban: 'IBAN is not valid', eigen: 'this is the account that pays: probably an invoice the person sent', bic: 'BIC needed: account outside the EEA', bedrag: 'amount is missing or not readable' };
+      const good = []; keur(rows, iban).forEach((k, i) => { const why = k.mis.length ? k.mis.map((m) => NOK[m]).join('; ') : k.dubbel >= 0 ? `same payment as ${rows[k.dubbel].from}` : ''; if (why) out.push({ from: rows[i].from, name: rows[i].name, why }); else good.push(rows[i]); });
       if (!good.length) return { ...text({ file: null, payments: 0, left_out: out }), isError: true }; if (good.length > 500) throw new Error('At most 500 payments in one file');
       const day = date ?? werkdag(today), xml = pain001({ van: { name, iban }, rijen: good, dag: day, versie: format });
       try { writeFileSync(to, xml, { flag: 'wx', mode: 0o600 }); } catch (e) { throw new Error(e.code === 'EEXIST' ? 'save_as already exists. Choose another name' : `Cannot write save_as (${e.code})`); }
-      return text({ file: to, format: `pain.001.001.${format}`, pay_on: day, payments: good.length, total: euro(totaal(good)), currency: 'EUR', list: good.map((r) => ({ from: r.from, name: r.name, iban: prettyIban(r.iban), amount: euro(r.cent), reference: r.ref, ...(r.due && { due: r.due }) })), left_out: out, note: 'Nothing has been paid. Show this list to the person and let them compare the account numbers with the invoices, above all for a new supplier. They upload the file in their online banking (batch payment or file upload) and approve it there.' });
+      return text({ file: to, format: `pain.001.001.${format}`, pay_on: day, payments: good.length, total: euro(totaal(good)), currency: 'EUR', list: good.map((r) => ({ from: r.from, name: r.name, iban: prettyIban(r.iban), amount: euro(r.cent), reference: r.ref, ...(r.due && { due: r.due }), ...(andereNaam(r.seller ?? '', r.name) && { supplier: r.seller, check: 'the account is not in the name of this supplier' }) })), left_out: out, note: 'Nothing has been paid. Show this list to the person and let them compare the account numbers with the invoices, above all for a new supplier and where the list says check. They upload the file in their online banking (batch payment or file upload) and approve it there.' });
     } },
   { name: 'read_bank_statement', title: 'Read a bank statement',
     description: 'Reads a bank file on this computer (CAMT.052/053/054, MT940 or CSV, also zipped) and returns totals and bookings with date, amount, name, IBAN, description and reference. This puts names and account numbers in the conversation; use match_payments when you only need to know who paid.',

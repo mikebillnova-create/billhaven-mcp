@@ -2532,11 +2532,12 @@ import { inflateSync as inflateSync2 } from "node:zlib";
 
 // src/sepa.mjs
 function boom(xml) {
-  const x2 = String(xml).replace(/^\uFEFF/, "").replace(/<!--[\s\S]*?-->/g, "");
+  const ruw = String(xml).replace(/^\uFEFF/, ""), x2 = ruw.lastIndexOf("<!--") > ruw.lastIndexOf("-->") ? "<!--" : ruw.replace(/<!--[\s\S]*?-->/g, "");
   if (/<!DOCTYPE|<!ENTITY/i.test(x2)) throw new Error("xml");
+  if ([["<!--", "-->"], ["<![CDATA[", "]]>"], ["<?", "?>"]].some(([a, b]) => x2.lastIndexOf(a) > x2.lastIndexOf(b))) throw new Error("xml");
   const top = { n: "", a: "", k: [], t: "" }, pad = [top];
   let na = 0;
-  for (const m of x2.matchAll(/<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<(\/?)([^\s/>]+)((?:"[^"]*"|'[^']*'|[^"'>])*?)(\/?)>/g)) {
+  for (const m of x2.matchAll(/<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<(\/?)([^\s/<>]+)((?:"[^"]*"|'[^']*'|[^"'<>])*?)(\/?)>/g)) {
     const nu = pad.at(-1);
     nu.t += ent2(x2.slice(na, m.index));
     na = m.index + m[0].length;
@@ -2609,10 +2610,10 @@ function eFactuur(xml) {
   const soort = f.ccy !== "EUR" ? "valuta" : /^(381|396|532|83)$/.test(f.type) || f.cent < 0 ? "credit" : f.cent === 0 ? "nul" : /^(49|59)$/.test(f.code) ? "incasso" : !OVER.has(f.code) ? "anders" : "betaal";
   return { nr: f.nr, seller: f.seller, name: clip(f.acc || f.payee || f.seller, 70), iban: cleanIban(f.iban), bic: cleanIban(f.bic), cent: f.cent, ccy: f.ccy, ref: clip(f.ref || f.nr, 140), due: f.due, date: f.date, code: f.code, total: f.total, soort };
 }
-function keur(rijen) {
-  const gezien = /* @__PURE__ */ new Map();
+function keur(rijen, eigen = "") {
+  const gezien = /* @__PURE__ */ new Map(), zelf = cleanIban(eigen);
   return rijen.map((r, i2) => {
-    const mis = [!schoon(r.name).length && "naam", checkIban(r.iban) !== "ok" ? "iban" : needsBic(r.iban) && !isBic(r.bic || "") && "bic", !(Number.isInteger(r.cent) && r.cent > 0 && r.cent <= 99999999999) && "bedrag"].filter(Boolean);
+    const mis = [!schoon(r.name).length && "naam", checkIban(r.iban) !== "ok" ? "iban" : cleanIban(r.iban) === zelf ? "eigen" : needsBic(r.iban) && !isBic(r.bic || "") && "bic", !(Number.isInteger(r.cent) && r.cent > 0 && r.cent <= 99999999999) && "bedrag"].filter(Boolean);
     const k = [cleanIban(r.iban), r.cent, schoon(r.ref).toUpperCase()].join("|"), eerder = gezien.get(k);
     if (eerder === void 0) gezien.set(k, i2);
     return { mis, dubbel: eerder ?? -1 };
@@ -2620,6 +2621,11 @@ function keur(rijen) {
 }
 var NAAR = { ä: "ae", ö: "oe", ü: "ue", Ä: "Ae", Ö: "Oe", Ü: "Ue", ß: "ss", æ: "ae", Æ: "Ae", ø: "o", Ø: "O", å: "a", Å: "A", ł: "l", Ł: "L", đ: "d", Đ: "D", ð: "d", þ: "th", œ: "oe", Œ: "Oe", ı: "i", "&": "+", "’": "'", "‘": "'", "´": "'", "`": "'", "–": "-", "—": "-", _: "-", "€": "EUR" };
 var schoon = (s, n = 70) => clip([...String(s ?? "").normalize("NFC")].map((c) => NAAR[c] ?? c).join("").normalize("NFD").replace(new RegExp("\\p{M}", "gu"), "").replace(/[^A-Za-z0-9/\-?:().,'+ ]/g, " ").replace(/\/{2,}/g, "/"), n).replace(/^[/ ]+|[/ ]+$/g, "");
+var VORM = /^(gmbh|mbh|ohg|ltd|llc|inc|vof|sarl|sas|srl|und|and|the|van|der|den|von)$/;
+var andereNaam = (a, b) => {
+  const w = (s) => (schoon(s, 300).toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter((y) => !VORM.test(y)), m = w(a), n = w(b);
+  return m.length > 0 && n.length > 0 && !m.some((y) => n.includes(y));
+};
 var esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 var geld = (c) => `${Math.floor(c / 100)}.${String(c % 100).padStart(2, "0")}`;
 var ogm = (ref) => {
@@ -2636,7 +2642,7 @@ function pain001({ van, rijen, dag: wanneer, id, nu = /* @__PURE__ */ new Date()
   if (!rijen.length) throw new Error("leeg");
   if (!schoon(van.name)) throw new Error("vanNaam");
   if (checkIban(van.iban) !== "ok") throw new Error("vanIban");
-  if (keur(rijen).some((k) => k.mis.length)) throw new Error("rij");
+  if (keur(rijen, van.iban).some((k) => k.mis.length)) throw new Error("rij");
   if (!/^\d{4}-\d\d-\d\d$/.test(wanneer)) throw new Error("dag");
   const nieuw = versie === "09", BIC = nieuw ? "BICFI" : "BIC", ns = `urn:iso:std:iso:20022:tech:xsd:pain.001.001.${versie}`, n = rijen.length, som = geld(totaal(rijen));
   const mid = schoon(id ?? `BH-${nu.toISOString().replace(/\D/g, "").slice(0, 14)}`, 35);
@@ -2660,11 +2666,16 @@ var path = (p) => resolve(String(p ?? "").replace(/^~(?=[\\/])/, homedir()));
 var OK = [".xml", ".pdf"];
 function pdfXml(bytes) {
   const s = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString("latin1"), out = [];
-  for (const m of s.matchAll(/\bstream\r?\n/g)) {
-    const dict = s.slice(Math.max(0, s.lastIndexOf(" obj", m.index)), m.index);
-    if (!/\/EmbeddedFile\b/.test(dict)) continue;
-    const from = m.index + m[0].length, end = s.indexOf("endstream", from);
-    if (end < 0) continue;
+  let past = 0, n = 0;
+  for (const m of s.matchAll(/\/EmbeddedFile\b/g)) {
+    if (m.index < past) continue;
+    if (++n > 200) break;
+    const near = s.slice(m.index, m.index + 4e3), st = /\bstream\r?\n/.exec(near);
+    if (!st || near.slice(0, st.index).includes("endobj")) continue;
+    const head = s.slice(Math.max(0, m.index - 4e3), m.index), dict = head.slice(head.lastIndexOf(" obj") + 1) + near.slice(0, st.index);
+    const from = m.index + st.index + st[0].length, end = s.indexOf("endstream", from);
+    if (end < 0) break;
+    past = end;
     let raw = Buffer.from(s.slice(from, end), "latin1");
     if (/\/FlateDecode\b/.test(dict)) try {
       raw = inflateSync2(raw, { maxOutputLength: 2e7 });
@@ -2802,9 +2813,9 @@ var TOOLS = [
         else if (f.invoice.soort !== "betaal") out.push({ from: f.file, supplier: f.invoice.seller, invoice: f.invoice.nr, why: WHY[f.invoice.soort] });
         else rows.push({ from: f.file, ...f.invoice });
       }
-      const NOK = { naam: "name is missing", iban: "IBAN is not valid", bic: "BIC needed: account outside the EEA", bedrag: "amount is missing or not readable" };
+      const NOK = { naam: "name is missing", iban: "IBAN is not valid", eigen: "this is the account that pays: probably an invoice the person sent", bic: "BIC needed: account outside the EEA", bedrag: "amount is missing or not readable" };
       const good = [];
-      keur(rows).forEach((k, i2) => {
+      keur(rows, iban).forEach((k, i2) => {
         const why = k.mis.length ? k.mis.map((m) => NOK[m]).join("; ") : k.dubbel >= 0 ? `same payment as ${rows[k.dubbel].from}` : "";
         if (why) out.push({ from: rows[i2].from, name: rows[i2].name, why });
         else good.push(rows[i2]);
@@ -2817,7 +2828,7 @@ var TOOLS = [
       } catch (e) {
         throw new Error(e.code === "EEXIST" ? "save_as already exists. Choose another name" : `Cannot write save_as (${e.code})`);
       }
-      return text({ file: to, format: `pain.001.001.${format}`, pay_on: day, payments: good.length, total: euro(totaal(good)), currency: "EUR", list: good.map((r) => ({ from: r.from, name: r.name, iban: prettyIban(r.iban), amount: euro(r.cent), reference: r.ref, ...r.due && { due: r.due } })), left_out: out, note: "Nothing has been paid. Show this list to the person and let them compare the account numbers with the invoices, above all for a new supplier. They upload the file in their online banking (batch payment or file upload) and approve it there." });
+      return text({ file: to, format: `pain.001.001.${format}`, pay_on: day, payments: good.length, total: euro(totaal(good)), currency: "EUR", list: good.map((r) => ({ from: r.from, name: r.name, iban: prettyIban(r.iban), amount: euro(r.cent), reference: r.ref, ...r.due && { due: r.due }, ...andereNaam(r.seller ?? "", r.name) && { supplier: r.seller, check: "the account is not in the name of this supplier" } })), left_out: out, note: "Nothing has been paid. Show this list to the person and let them compare the account numbers with the invoices, above all for a new supplier and where the list says check. They upload the file in their online banking (batch payment or file upload) and approve it there." });
     }
   },
   {

@@ -50,7 +50,7 @@ Then ask, for example:
 
 ### Paying many invoices at once
 
-`make_payment_file` reads the account numbers from the e-invoices itself, so the model does not type them over. It writes one new `.xml` file and never replaces an existing one. Direct debits, credit notes, invoices that are already paid, other currencies and duplicates stay out, with the reason. A normal PDF has no invoice data inside: let the assistant read it, and compare what it filled in with the PDF.
+`make_payment_file` reads the account numbers from the e-invoices itself, so the model does not type them over. It writes one new `.xml` file and never replaces an existing one. Direct debits, credit notes, invoices that are already paid, other currencies, duplicates and invoices you sent yourself (they would pay your own account) stay out, with the reason. If an account is not in the name of the supplier, the list says so. A normal PDF has no invoice data inside: let the assistant read it, and compare what it filled in with the PDF.
 
 The file does not pay anything. You upload it in your online banking and approve it there. Compare the account number of a new supplier with a source you trust first: an invoice can be forged, and this tool cannot see that.
 

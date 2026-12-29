@@ -28,9 +28,11 @@ export function betaalRijen(tekst) {
 // ---------------------------------------------------------------- e-factuur (XRechnung, ZUGFeRD/Factur-X, Peppol): UBL of CII
 /** XML -> boom zonder naamruimten: {n: naam, a: kenmerken, k: kinderen, t: tekst}. Verwijzingen naar buiten (DTD) worden geweigerd. */
 export function boom(xml) {
-  const x = String(xml).replace(/^\uFEFF/, '').replace(/<!--[\s\S]*?-->/g, ''); if (/<!DOCTYPE|<!ENTITY/i.test(x)) throw new Error('xml');
+  const ruw = String(xml).replace(/^\uFEFF/, ''), x = ruw.lastIndexOf('<!--') > ruw.lastIndexOf('-->') ? '<!--' : ruw.replace(/<!--[\s\S]*?-->/g, ''); if (/<!DOCTYPE|<!ENTITY/i.test(x)) throw new Error('xml');
+  // Een opening zonder sluiting laat het zoeken hieronder bij elke '<' tot het eind lopen: 50 KB rommel kostte zo seconden.
+  if ([['<!--', '-->'], ['<![CDATA[', ']]>'], ['<?', '?>']].some(([a, b]) => x.lastIndexOf(a) > x.lastIndexOf(b))) throw new Error('xml');
   const top = { n: '', a: '', k: [], t: '' }, pad = [top]; let na = 0;
-  for (const m of x.matchAll(/<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<(\/?)([^\s/>]+)((?:"[^"]*"|'[^']*'|[^"'>])*?)(\/?)>/g)) {
+  for (const m of x.matchAll(/<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<(\/?)([^\s/<>]+)((?:"[^"]*"|'[^']*'|[^"'<>])*?)(\/?)>/g)) {
     const nu = pad.at(-1); nu.t += ent(x.slice(na, m.index)); na = m.index + m[0].length;
     if (m[1] !== undefined) nu.t += m[1];
     else if (m[3]) {
@@ -68,11 +70,11 @@ export function eFactuur(xml) {
 }
 
 // ---------------------------------------------------------------- controle van de lijst
-/** Per rij wat er mis is: 'naam' | 'iban' | 'bic' (rekening buiten de EER) | 'bedrag', en een waarschuwing 'dubbel' als dezelfde betaling er twee keer in staat. */
-export function keur(rijen) {
-  const gezien = new Map();
+/** Per rij wat er mis is: 'naam' | 'iban' | 'eigen' (de rekening die betaalt: vaak een factuur die je zelf stuurde) | 'bic' (rekening buiten de EER) | 'bedrag', en een waarschuwing 'dubbel' als dezelfde betaling er twee keer in staat. */
+export function keur(rijen, eigen = '') {
+  const gezien = new Map(), zelf = B.cleanIban(eigen);
   return rijen.map((r, i) => {
-    const mis = [!schoon(r.name).length && 'naam', B.checkIban(r.iban) !== 'ok' ? 'iban' : B.needsBic(r.iban) && !B.isBic(r.bic || '') && 'bic', !(Number.isInteger(r.cent) && r.cent > 0 && r.cent <= 99999999999) && 'bedrag'].filter(Boolean);
+    const mis = [!schoon(r.name).length && 'naam', B.checkIban(r.iban) !== 'ok' ? 'iban' : B.cleanIban(r.iban) === zelf ? 'eigen' : B.needsBic(r.iban) && !B.isBic(r.bic || '') && 'bic', !(Number.isInteger(r.cent) && r.cent > 0 && r.cent <= 99999999999) && 'bedrag'].filter(Boolean);
     const k = [B.cleanIban(r.iban), r.cent, schoon(r.ref).toUpperCase()].join('|'), eerder = gezien.get(k); if (eerder === undefined) gezien.set(k, i);
     return { mis, dubbel: eerder ?? -1 };
   });
@@ -82,6 +84,9 @@ export function keur(rijen) {
 const NAAR = { ä: 'ae', ö: 'oe', ü: 'ue', Ä: 'Ae', Ö: 'Oe', Ü: 'Ue', ß: 'ss', æ: 'ae', Æ: 'Ae', ø: 'o', Ø: 'O', å: 'a', Å: 'A', ł: 'l', Ł: 'L', đ: 'd', Đ: 'D', ð: 'd', þ: 'th', œ: 'oe', Œ: 'Oe', ı: 'i', '&': '+', '’': "'", '‘': "'", '´': "'", '`': "'", '–': '-', '—': '-', _: '-', '€': 'EUR' };
 /** Alleen de tekens die elke SEPA-bank aanneemt; ä wordt ae, é wordt e. Een / aan het begin of eind en // mogen niet. */
 export const schoon = (s, n = 70) => B.clip([...String(s ?? '').normalize('NFC')].map((c) => NAAR[c] ?? c).join('').normalize('NFD').replace(/\p{M}/gu, '').replace(/[^A-Za-z0-9/\-?:().,'+ ]/g, ' ').replace(/\/{2,}/g, '/'), n).replace(/^[/ ]+|[/ ]+$/g, '');
+const VORM = /^(gmbh|mbh|ohg|ltd|llc|inc|vof|sarl|sas|srl|und|and|the|van|der|den|von)$/;
+/** Staat de rekening op een heel andere naam dan de leverancier? Eén gelijk woord is genoeg om het dezelfde te noemen. */
+export const andereNaam = (a, b) => { const w = (s) => (schoon(s, 300).toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter((y) => !VORM.test(y)), m = w(a), n = w(b); return m.length > 0 && n.length > 0 && !m.some((y) => n.includes(y)); };
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const geld = (c) => `${Math.floor(c / 100)}.${String(c % 100).padStart(2, '0')}`;
 /** Belgisch gestructureerd kenmerk (+++010/8068/17183+++) -> 12 cijfers, of ''. Laatste twee = eerste tien mod 97 (Febelfin §3.4). */
@@ -94,7 +99,7 @@ export function pain001({ van, rijen, dag: wanneer, id, nu = new Date(), versie 
   if (!rijen.length) throw new Error('leeg');
   if (!schoon(van.name)) throw new Error('vanNaam');
   if (B.checkIban(van.iban) !== 'ok') throw new Error('vanIban');
-  if (keur(rijen).some((k) => k.mis.length)) throw new Error('rij');
+  if (keur(rijen, van.iban).some((k) => k.mis.length)) throw new Error('rij');
   if (!/^\d{4}-\d\d-\d\d$/.test(wanneer)) throw new Error('dag');
   const nieuw = versie === '09', BIC = nieuw ? 'BICFI' : 'BIC', ns = `urn:iso:std:iso:20022:tech:xsd:pain.001.001.${versie}`, n = rijen.length, som = geld(totaal(rijen));
   const mid = schoon(id ?? `BH-${nu.toISOString().replace(/\D/g, '').slice(0, 14)}`, 35);
