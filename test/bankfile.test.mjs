@@ -60,6 +60,14 @@ test('bank check: files that share one day overlap, and nothing is written from 
   // Two equal card payments on one day, one in each file: the balances follow each other, so they are two payments.
   const two = call({ files: [put('p1.xml', camt(stmt(A, 100, 95, '2026-12-03', entry('2026-12-03', -5, 'Bakery', 'card')))), put('p2.xml', camt(stmt(A, 95, 90, '2026-12-03', entry('2026-12-03', -5, 'Bakery', 'card'))))] }).structuredContent; assert.deepEqual([two.verdict, two.problems[0].level], ['balances add up', 'check']);
 });
+test('bank check: an overlap is seen with a booking of 0.00, with other words on one booking and with a third file in between', () => {
+  const head = 'Date,Description,Amount', d = (k) => `2026-12-05,x${k},${k}.00`, out = (n, ...files) => call({ files: files.map(([f, rows]) => csv(f, rows, head)), program: 'xero', save_in: box(n) });
+  for (const [n, ...files] of [
+    ['nul', ['h1.csv', ['2026-12-04,a,7.00', d(11), d(12), '2026-12-05,check,0.00']], ['h2.csv', [d(11), d(12), '2026-12-05,check,0.00', '2026-12-06,b,8.00']]],
+    ['words', ['w1.csv', ['2026-12-04,a,7.00', d(1), d(2), d(3), '2026-12-05,card pending,9.00']], ['w2.csv', [d(1), d(2), d(3), '2026-12-05,card final,9.00', '2026-12-06,b,8.00']]],
+    ['three', ['t1.csv', ['2026-12-04,a,7.00', d(1), d(2), d(3)]], ['t2.csv', [d(1), '2026-12-05,c,60.00', '2026-12-05,e,70.00', '2026-12-07,f,80.00']], ['t3.csv', [d(1), d(2), d(3), '2026-12-06,b,8.00']]],
+  ]) { const r = out(n, ...files); assert.ok(r.isError && /fix first/.test(r.content[0].text), n); }
+});
 test('bank check: only what a program says itself counts as yes, and left out rows are all counted', () => {
   const kind = (k) => call({ files: [put(`c${k}.xml`, fs.readFileSync(good, 'utf8').replace('camt.053', `camt.${k}`))], program: 'manager' }).structuredContent.program.takes_this_file; assert.deepEqual(['052', '053', '054'].map(kind), [true, true, false]);
   const mt = (acc) => call({ files: [put('mt.sta', `:20:1\r\n:25:${acc}\r\n:28C:1\r\n:60F:C261227EUR50,00\r\n:61:261228C20,00NTRFx\r\n:86:t\r\n:62F:C261228EUR70,00\r\n-\r\n`)], program: 'moneybird' }).structuredContent; assert.deepEqual([mt('37040044/0532013000').program.takes_this_file, mt(B).program.takes_this_file, mt('37040044/0532013000').accounts[0].account], ['cannot tell', true, '37040044/0532013000']);

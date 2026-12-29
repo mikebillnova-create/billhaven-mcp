@@ -57,3 +57,8 @@ test('process: one JSON line per answer on stdout, nothing for a notification', 
   p.stdin.write('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}\n{"jsonrpc":"2.0","method":"notifications/initialized"}\nnot json\n{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n'); p.stdin.end(); await new Promise((r) => p.on('close', r));
   assert.deepEqual(out.trim().split('\n').map((l) => JSON.parse(l).id), [1, null, 2]);
 });
+test('match: a piece of a date, a time or an amount is not an invoice number, and the number itself is found next to them', () => {
+  const status = (ref, text) => B.match([{ id: 1, ref, cent: 12500 }], [{ cent: 12500, text, date: '2026-12-08' }])[0]?.status;
+  for (const [ref, ...texts] of [['12-2026', '05.12.2026', 'dd.05-12-2026', '05.12.2026,rent', '01.12.2026-31.12.2026', '05 12 2026', '05/12/2026 10:04'], ['2026-12', '2026-12-05', '2026-12-01-2026-12-31', '2026-12-05T10:04:21'], ['2026.01', 'order 2026-01-15', 'total 2,026.01'], ['12500', 'EUR125.00', '125.00USD', '125,00'], ['100421', '05.12.2026 10:04:21'], ['2026-125', '31.12.2026 125,00']]) for (const t of texts) assert.equal(status(ref, t), 'maybe', `${ref} in ${t}`);
+  for (const [ref, ...texts] of [['2026-12', 'invoice 2026-12 of 05-12-2026', '2026-12-05 invoice 2026/12'], ['2026.01', 'invoice 2026.01, 125,00 EUR'], ['12500', 'invoice 12500, 125,00'], ['20260042', 'invoice 20260042,43', '20260042,20260043'], ['2026-12-05', 'invoice 2026-12-05'], ['2027-0042', '2027-0042-2']]) for (const t of texts) assert.equal(status(ref, t), 'paid', `${ref} in ${t}`);
+});

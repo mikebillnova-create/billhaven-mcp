@@ -21,7 +21,7 @@ const str = (description, more = {}) => ({ type: 'string', description, ...more 
 const FOUND = {
   cut: 'the file stops halfway: bookings can be missing. Download it from the bank again', unread: 'bookings with a date but no amount that can be read', twice: 'the same statement is in here twice: import it once',
   balance: 'the bookings do not add up to the closing balance: one is missing or there is one too many', gap: 'a piece is missing: the balance jumps without a booking. Download the days in between as well', nodate: 'bookings without a date: left out of the files this tool writes',
-  column: 'the balance column does not follow the bookings, so a missing booking cannot be seen: compare the last balance with the bank', overlap: 'these files overlap: the same days are in more than one file. Import each day once',
+  column: 'the balance column does not follow the bookings, so a missing booking cannot be seen: compare the last balance with the bank', overlap: 'these files overlap: the same days are in more than one file. Import each day once. Are they two different accounts? Then check each file on its own',
   accounts: 'more than one account or currency in here: many programs put everything on one account', double: 'bookings that are exactly the same. That can be right, for example two equal card payments: ask the person',
   nodesc: 'bookings without a description', chars: 'bookings with broken characters: the file was saved with the wrong character set', pending: 'rows that are not booked or were refused: left out of the totals', reversal: 'corrections by the bank that cancel an earlier booking' };
 const WHYNOT = {

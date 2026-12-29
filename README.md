@@ -112,7 +112,7 @@ Checked by hand against public sample files (not in this repository) in the form
 - The payment file is `pain.001.001.09`, or `.03` for banks that still ask for it. We checked files with up to 500 payments against the ISO 20022 schemas of both versions; those schemas are not in this repository. Belgian structured references and RF references go into their own field.
 - The QR code follows EPC069-12, called GiroCode in Germany and Austria. Many Dutch banking apps do not read it. Send a bill link there.
 - A code without an amount is allowed by the standard, but not every banking app accepts it. Test it before you print posters.
-- "paid" needs both the reference and the exact amount. The date and amount columns of a CSV are not searched for an invoice number, and neither is a full date or an amount in the description. A longer number that starts with yours, such as 2027-0042-2, does count as 2027-0042, so give invoices numbers of the same length. A payment with the same amount but no reference is reported as "check".
+- "paid" needs both the reference and the exact amount. The date and amount columns of a CSV are not searched for an invoice number, and a piece of a date, a time or an amount in the description does not count as one: 12-2026 is not found in 05.12.2026. A longer number that starts with yours, such as 2027-0042-2, does count as 2027-0042, so give invoices numbers of the same length. A payment with the same amount but no reference is reported as "check".
 - A correct IBAN says nothing about who owns the account. Compare the name with the bill.
 - Bookings that are still pending, and bookings in another currency than the euro, do not count as a payment.
 

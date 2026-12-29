@@ -88,17 +88,19 @@ export function checkBankFiles(files) {
   // Exactly the same booking twice. A different bank reference proves that they are two payments.
   const same = twice.length ? [] : [...groupBy(booked.filter((r) => !r.isFee && r.cent), (r) => [key(r), r.date, r.cent, r.name, r.iban, r.text, r.ref, r.bank || '', r.balance ?? ''].join('|')).values()].filter((l) => l.length > 1), when = (r) => r.date || r.value;
   // A statement that opens too low or too high overlaps the one before when a booking on those days is in both, also with other words but for exactly the difference. Otherwise something is missing.
-  const both = same.filter((l) => new Set(l.map((r) => r.file)).size > 1), days2 = groupBy(same, (l) => key(l[0])), like = new Set([...groupBy(booked, (r) => `${key(r)}|${r.cent}|${when(r)}`)].filter(([, l]) => l.length > 1).map(([k]) => k));
+  const both = same.filter((l) => new Set(l.map((r) => r.file)).size > 1), days2 = groupBy(same, (l) => key(l[0])), like = new Set([...groupBy(booked, (r) => `${key(r)}|${r.cent}|${when(r)}`)].filter(([, l]) => new Set(l.map((r) => r.file)).size > 1).map(([k]) => k));
   const jumps = [...groupBy(statements, key).values()].flatMap(chain), early = (g) => g.from && g.to && g.to <= g.from && ((days2.get(key(g)) || []).some((l) => when(l[0]) >= g.to && when(l[0]) <= g.from) || like.has(`${key(g)}|${-g.cent}|${g.to}`) || like.has(`${key(g)}|${-g.cent}|${g.from}`));
   const over = jumps.filter(early), gaps = [...parts.flatMap((p) => p.gaps), ...jumps.filter((g) => !early(g)).map((g) => (g.to && g.to < g.from ? { ...g, from: g.to, to: g.from } : g))];
-  // Equal bookings in two files can also be two payments, or the same costs on two accounts. It is an overlap when they are nearly all that one of the files holds on the days they share. Balances that follow each other prove the opposite, unless the bookings cancel out.
+  // Equal bookings in two files can also be two payments, or the same costs on two accounts. It is an overlap when nearly every booking that one of the files holds on the days they share has its date and amount in the other file too; one of them may have other words by now. Balances that follow each other prove the opposite, unless the bookings cancel out.
+  const own = groupBy(booked.filter((r) => !r.isFee && r.cent && DATE.test(when(r))), key), blind = new Set(statements.filter((s) => s.open === null).map(key)); // a booking of 0.00 proves nothing
   const covers = ([k, groups]) => {
-    const per = groupBy(booked.filter((r) => !r.isFee && key(r) === k && DATE.test(when(r))), (r) => r.file), sound = !statements.some((s) => key(s) === k && s.open === null), pairs = new Map();
-    for (const l of groups) { const f = [...new Set(l.map((r) => r.file))]; for (let i = 1; i < f.length; i++) { const id = `${f[i - 1]}\u0000${f[i]}`; pairs.has(id) ? pairs.get(id)[2].push(...l) : pairs.set(id, [f[i - 1], f[i], [...l]]); } }
-    return [...pairs.values()].some(([a, b, l]) => {
-      const x = per.get(a), y = per.get(b); if (!x || !y || (sound && l.filter((r) => r.file === a).reduce((n, r) => n + r.cent, 0))) return false;
+    const per = groupBy(own.get(k) || [], (r) => r.file), sound = !blind.has(k), pairs = new Map();
+    for (const l of groups) { const f = [...new Set(l.map((r) => r.file))]; for (let i = 0; i < f.length; i++) for (let j = i + 1; j < f.length; j++) pairs.set(`${f[i]}\u0000${f[j]}`, [f[i], f[j]]); }
+    return [...pairs.values()].some(([a, b]) => {
+      const x = per.get(a), y = per.get(b); if (!x || !y) return false;
       const edge = (z) => z.reduce(([p, q], r) => [when(r) < p ? when(r) : p, when(r) > q ? when(r) : q], ['9', '']), [p1, q1] = edge(x), [p2, q2] = edge(y), from = p1 > p2 ? p1 : p2, to = q1 < q2 ? q1 : q2;
-      return [[a, x], [b, y]].some(([f, z]) => l.filter((r) => r.file === f).length >= .9 * z.filter((r) => when(r) >= from && when(r) <= to).length);
+      const [s1, s2] = [x, y].map((z) => groupBy(z.filter((r) => when(r) >= from && when(r) <= to), (r) => `${when(r)}|${r.cent}`)), size = (m) => [...m.values()].reduce((n, g) => n + g.length, 0);
+      const shared = [...s1].flatMap(([d, g]) => g.slice(0, s2.get(d)?.length || 0)); return shared.length >= .9 * Math.min(size(s1), size(s2)) && !(sound && shared.reduce((n, r) => n + r.cent, 0));
     });
   };
   if (gaps.length) findings.push({ code: 'gap', level: 'bad', rows: gaps.flatMap((g) => g.rows), n: gaps.length, gaps });

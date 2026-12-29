@@ -360,19 +360,29 @@ export function readBankFile(input) {
   const rows = csvRows(text);
   return { format: 'csv', count: rows.length, credits: rows.filter((r) => r.cent > 0) };
 }
-// 2026-12 is not found in the date 2026-12-05, and 12500 not in the amount 125.00. A reference with a date or an amount in it is looked for in the whole text.
-const DAY = '(?:(?:19|20)\\d\\d([-./])(?:0?[1-9]|1[0-2])\\1(?:0?[1-9]|[12]\\d|3[01])|(?:0?[1-9]|[12]\\d|3[01])([-./])(?:0?[1-9]|[12]\\d|3[01])\\2(?:(?:19|20)\\d\\d|\\d\\d))', SUM = '\\d{1,3}(?:[.,]?\\d{3})*[.,]\\d\\d', NOTNR = new RegExp(`(?<![A-Z0-9][-.,]?)(?:${DAY}|${SUM})(?![-.,]?(?!T\\d\\d:|EUR)[A-Z0-9])`, 'g'), HAS = new RegExp(`${DAY}|(?<!\\d)${SUM}(?!\\d)`);
+// Dates, times and amounts in a description. 2026-12 is not an invoice number when it is a piece of 05.12.2026, and 12500 not when it reads 125.00.
+const OTHER = /(?<!\d)(?:(?:19|20)\d\d([-./ ])(?:0?[1-9]|1[0-2])\1(?:0?[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])([-./ ])(?:0?[1-9]|[12]\d|3[01])\2(?:(?:19|20)\d\d|\d\d)|\d\d?:\d\d(?::\d\d)?)(?!\d)|(?<!\d)(?<!\d[-.,/])(?:\d{1,3}(?:[.,]\d{3})+|\d{1,7})[.,]\d\d(?!\d)(?![.,]\d)/g;
+/** Is this number in the text on its own, so not only as a piece of a date, a time or an amount, or as one of those written in another way? */
+function named(own, ref, l) {
+  const o = l.other ??= [...l.text.matchAll(OTHER)].map((m) => [m.index, m.index + m[0].length]), at = new RegExp(own.source, 'g'); let k = 0;
+  for (let m; (m = at.exec(l.text)); at.lastIndex = m.index + 1) {
+    const from = m.index, to = from + m[0].length; while (k < o.length && o[k][1] <= from) k++;
+    let n = k; while (n < o.length && o[n][0] < to && o[n][0] >= from && o[n][1] <= to && (o[n][1] - o[n][0] < to - from || m[0] === ref)) n++;
+    if (n === o.length || o[n][0] >= to) return true;
+  }
+  return false;
+}
 /**
  * Ticks off open invoices [{id, ref, cent}]. Reference and amount = 'paid'; reference with another amount = 'check'; only the same amount = 'maybe'.
  * One payment can name several invoices: those are 'paid' only when the money covers all of them exactly, otherwise 'check' with shared: true.
  */
 export function match(open, credits) {
-  const flat = (s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, ''), names = new Map(), out = [], rest = [], look = credits.map((c) => { const all = String(c.text).toUpperCase(); return { c, all, text: all.replace(NOTNR, ' XX '), rfs: findRf(c.text), flat: flat(all) }; });
+  const flat = (s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, ''), names = new Map(), out = [], rest = [], look = credits.map((c) => ({ c, text: String(c.text).toUpperCase(), rfs: findRf(c.text), flat: flat(c.text) }));
   const found = open.map((b) => {
     const rf = validRf(b.ref) ? flat(b.ref) : '', key = flat(b.ref ?? '');
     // Your own invoice number: spaces and dashes may differ, but 2026-11 is not 2026-118.
     const own = !rf && key.length >= 5 && new RegExp((/^\d/.test(key) ? '(?<!\\d)' : '') + [...key].join('[^A-Z0-9]*') + (/\d$/.test(key) ? '(?!\\d)' : ''));
-    const raw = HAS.test(String(b.ref ?? '')), hits = look.filter((l) => (rf ? l.rfs.includes(rf) || l.flat.includes(rf) : own && own.test(raw ? l.all : l.text))).map((l) => l.c);
+    const asIs = String(b.ref ?? '').trim().toUpperCase(), hits = look.filter((l) => (rf ? l.rfs.includes(rf) || l.flat.includes(rf) : own && l.flat.includes(key) && named(own, asIs, l))).map((l) => l.c);
     for (const c of hits) names.has(c) ? names.get(c).push(b) : names.set(c, [b]); return { b, hits };
   });
   const sum = (l) => l.reduce((a, c) => a + c.cent, 0), mine = new Map(found.map((f) => [f.b, f])), done = new Set();

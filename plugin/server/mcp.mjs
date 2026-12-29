@@ -2575,19 +2575,25 @@ function readBankFile(input) {
   const rows = csvRows(text2);
   return { format: "csv", count: rows.length, credits: rows.filter((r) => r.cent > 0) };
 }
-var DAY = "(?:(?:19|20)\\d\\d([-./])(?:0?[1-9]|1[0-2])\\1(?:0?[1-9]|[12]\\d|3[01])|(?:0?[1-9]|[12]\\d|3[01])([-./])(?:0?[1-9]|[12]\\d|3[01])\\2(?:(?:19|20)\\d\\d|\\d\\d))";
-var SUM = "\\d{1,3}(?:[.,]?\\d{3})*[.,]\\d\\d";
-var NOTNR = new RegExp(`(?<![A-Z0-9][-.,]?)(?:${DAY}|${SUM})(?![-.,]?(?!T\\d\\d:|EUR)[A-Z0-9])`, "g");
-var HAS = new RegExp(`${DAY}|(?<!\\d)${SUM}(?!\\d)`);
+var OTHER = /(?<!\d)(?:(?:19|20)\d\d([-./ ])(?:0?[1-9]|1[0-2])\1(?:0?[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])([-./ ])(?:0?[1-9]|[12]\d|3[01])\2(?:(?:19|20)\d\d|\d\d)|\d\d?:\d\d(?::\d\d)?)(?!\d)|(?<!\d)(?<!\d[-.,/])(?:\d{1,3}(?:[.,]\d{3})+|\d{1,7})[.,]\d\d(?!\d)(?![.,]\d)/g;
+function named(own, ref, l) {
+  const o = l.other ??= [...l.text.matchAll(OTHER)].map((m) => [m.index, m.index + m[0].length]), at = new RegExp(own.source, "g");
+  let k = 0;
+  for (let m; m = at.exec(l.text); at.lastIndex = m.index + 1) {
+    const from = m.index, to = from + m[0].length;
+    while (k < o.length && o[k][1] <= from) k++;
+    let n = k;
+    while (n < o.length && o[n][0] < to && o[n][0] >= from && o[n][1] <= to && (o[n][1] - o[n][0] < to - from || m[0] === ref)) n++;
+    if (n === o.length || o[n][0] >= to) return true;
+  }
+  return false;
+}
 function match(open, credits) {
-  const flat = (s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, ""), names = /* @__PURE__ */ new Map(), out = [], rest = [], look = credits.map((c) => {
-    const all = String(c.text).toUpperCase();
-    return { c, all, text: all.replace(NOTNR, " XX "), rfs: findRf(c.text), flat: flat(all) };
-  });
+  const flat = (s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, ""), names = /* @__PURE__ */ new Map(), out = [], rest = [], look = credits.map((c) => ({ c, text: String(c.text).toUpperCase(), rfs: findRf(c.text), flat: flat(c.text) }));
   const found = open.map((b) => {
     const rf = validRf(b.ref) ? flat(b.ref) : "", key2 = flat(b.ref ?? "");
     const own = !rf && key2.length >= 5 && new RegExp((/^\d/.test(key2) ? "(?<!\\d)" : "") + [...key2].join("[^A-Z0-9]*") + (/\d$/.test(key2) ? "(?!\\d)" : ""));
-    const raw = HAS.test(String(b.ref ?? "")), hits = look.filter((l) => rf ? l.rfs.includes(rf) || l.flat.includes(rf) : own && own.test(raw ? l.all : l.text)).map((l) => l.c);
+    const asIs = String(b.ref ?? "").trim().toUpperCase(), hits = look.filter((l) => rf ? l.rfs.includes(rf) || l.flat.includes(rf) : own && l.flat.includes(key2) && named(own, asIs, l)).map((l) => l.c);
     for (const c of hits) names.has(c) ? names.get(c).push(b) : names.set(c, [b]);
     return { b, hits };
   });
@@ -2751,23 +2757,23 @@ function checkBankFiles(files) {
   const off = statements.filter((s) => s.open !== null && s.close !== null && s.sum !== null && s.open + s.sum !== s.close);
   add("balance", "bad", off, { statements: off.map((s) => ({ ...s, diff: s.close - s.open - s.sum })) });
   const same = twice.length ? [] : [...groupBy(booked.filter((r) => !r.isFee && r.cent), (r) => [key(r), r.date, r.cent, r.name, r.iban, r.text, r.ref, r.bank || "", r.balance ?? ""].join("|")).values()].filter((l) => l.length > 1), when = (r) => r.date || r.value;
-  const both = same.filter((l) => new Set(l.map((r) => r.file)).size > 1), days2 = groupBy(same, (l) => key(l[0])), like = new Set([...groupBy(booked, (r) => `${key(r)}|${r.cent}|${when(r)}`)].filter(([, l]) => l.length > 1).map(([k]) => k));
+  const both = same.filter((l) => new Set(l.map((r) => r.file)).size > 1), days2 = groupBy(same, (l) => key(l[0])), like = new Set([...groupBy(booked, (r) => `${key(r)}|${r.cent}|${when(r)}`)].filter(([, l]) => new Set(l.map((r) => r.file)).size > 1).map(([k]) => k));
   const jumps = [...groupBy(statements, key).values()].flatMap(chain), early = (g) => g.from && g.to && g.to <= g.from && ((days2.get(key(g)) || []).some((l) => when(l[0]) >= g.to && when(l[0]) <= g.from) || like.has(`${key(g)}|${-g.cent}|${g.to}`) || like.has(`${key(g)}|${-g.cent}|${g.from}`));
   const over = jumps.filter(early), gaps = [...parts2.flatMap((p) => p.gaps), ...jumps.filter((g) => !early(g)).map((g) => g.to && g.to < g.from ? { ...g, from: g.to, to: g.from } : g)];
+  const own = groupBy(booked.filter((r) => !r.isFee && r.cent && DATE.test(when(r))), key), blind = new Set(statements.filter((s) => s.open === null).map(key));
   const covers = ([k, groups]) => {
-    const per2 = groupBy(booked.filter((r) => !r.isFee && key(r) === k && DATE.test(when(r))), (r) => r.file), sound = !statements.some((s) => key(s) === k && s.open === null), pairs = /* @__PURE__ */ new Map();
+    const per2 = groupBy(own.get(k) || [], (r) => r.file), sound = !blind.has(k), pairs = /* @__PURE__ */ new Map();
     for (const l of groups) {
       const f = [...new Set(l.map((r) => r.file))];
-      for (let i2 = 1; i2 < f.length; i2++) {
-        const id = `${f[i2 - 1]}\0${f[i2]}`;
-        pairs.has(id) ? pairs.get(id)[2].push(...l) : pairs.set(id, [f[i2 - 1], f[i2], [...l]]);
-      }
+      for (let i2 = 0; i2 < f.length; i2++) for (let j = i2 + 1; j < f.length; j++) pairs.set(`${f[i2]}\0${f[j]}`, [f[i2], f[j]]);
     }
-    return [...pairs.values()].some(([a, b, l]) => {
+    return [...pairs.values()].some(([a, b]) => {
       const x2 = per2.get(a), y = per2.get(b);
-      if (!x2 || !y || sound && l.filter((r) => r.file === a).reduce((n, r) => n + r.cent, 0)) return false;
+      if (!x2 || !y) return false;
       const edge = (z) => z.reduce(([p, q], r) => [when(r) < p ? when(r) : p, when(r) > q ? when(r) : q], ["9", ""]), [p1, q1] = edge(x2), [p2, q2] = edge(y), from = p1 > p2 ? p1 : p2, to = q1 < q2 ? q1 : q2;
-      return [[a, x2], [b, y]].some(([f, z]) => l.filter((r) => r.file === f).length >= 0.9 * z.filter((r) => when(r) >= from && when(r) <= to).length);
+      const [s1, s2] = [x2, y].map((z) => groupBy(z.filter((r) => when(r) >= from && when(r) <= to), (r) => `${when(r)}|${r.cent}`)), size = (m) => [...m.values()].reduce((n, g) => n + g.length, 0);
+      const shared = [...s1].flatMap(([d, g]) => g.slice(0, s2.get(d)?.length || 0));
+      return shared.length >= 0.9 * Math.min(size(s1), size(s2)) && !(sound && shared.reduce((n, r) => n + r.cent, 0));
     });
   };
   if (gaps.length) findings.push({ code: "gap", level: "bad", rows: gaps.flatMap((g) => g.rows), n: gaps.length, gaps });
@@ -2784,7 +2790,7 @@ function checkBankFiles(files) {
   const lap = !twice.length && (over.length || [...groupBy(both, (l) => key(l[0]))].some(covers));
   if (lap) findings.push({ code: "overlap", level: "bad", rows: both.map((l) => l[0]), n: both.length || over.length, gaps: over });
   add("double", "look", (lap ? same.filter((l) => !both.includes(l)) : same).flat());
-  const named = new Set(parts2.filter((p) => p.named).map((p) => p.name)), real = booked.filter((r) => named.has(r.file) && !r.isFee);
+  const named2 = new Set(parts2.filter((p) => p.named).map((p) => p.name)), real = booked.filter((r) => named2.has(r.file) && !r.isFee);
   add("nodesc", "look", real.filter((r) => !r.text || r.empty));
   add("chars", "look", booked.filter((r) => ODD.test([r.name, r.text, r.ref].join(" "))));
   add("pending", "info", rows.filter((r) => r.status === "pending"));
@@ -3191,7 +3197,7 @@ var FOUND = {
   gap: "a piece is missing: the balance jumps without a booking. Download the days in between as well",
   nodate: "bookings without a date: left out of the files this tool writes",
   column: "the balance column does not follow the bookings, so a missing booking cannot be seen: compare the last balance with the bank",
-  overlap: "these files overlap: the same days are in more than one file. Import each day once",
+  overlap: "these files overlap: the same days are in more than one file. Import each day once. Are they two different accounts? Then check each file on its own",
   accounts: "more than one account or currency in here: many programs put everything on one account",
   double: "bookings that are exactly the same. That can be right, for example two equal card payments: ask the person",
   nodesc: "bookings without a description",
