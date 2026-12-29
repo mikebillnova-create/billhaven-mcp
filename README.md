@@ -93,7 +93,7 @@ Checked by hand against public sample files (not in this repository) in the form
 
 ## Good to know
 
-- The payment file is `pain.001.001.09`, or `.03` for banks that still ask for it. Test files with up to 500 payments passed the ISO 20022 schemas for both. Belgian structured references and RF references go into their own field.
+- The payment file is `pain.001.001.09`, or `.03` for banks that still ask for it. We checked files with up to 500 payments against the ISO 20022 schemas of both versions; those schemas are not in this repository. Belgian structured references and RF references go into their own field.
 - The QR code follows EPC069-12, called GiroCode in Germany and Austria. Many Dutch banking apps do not read it. Send a bill link there.
 - A code without an amount is allowed by the standard, but not every banking app accepts it. Test it before you print posters.
 - "paid" needs both the reference and the exact amount. A payment with the same amount but no reference is reported as "check".
