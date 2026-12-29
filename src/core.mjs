@@ -148,13 +148,14 @@ function bankDate(s) {
 export function parseCsv(text, sep) {
   const t = String(text).replace(/^\ufeff/, '');
   if (!sep) { const head = t.split(/\r?\n/, 1)[0]; sep = [';', ',', '\t'].map((s) => [head.split(s).length, s]).sort((a, b) => b[0] - a[0])[0][1]; }
-  const rows = [[]]; let cell = '', q = false;
+  // Each row remembers its line in the file (not enumerable, so rows stay plain arrays).
+  let line = 1; const row = () => Object.defineProperty([], 'line', { value: line }), rows = [row()]; let cell = '', q = false;
   for (let i = 0; i < t.length; i++) {
-    const c = t[i];
+    const c = t[i]; if (c === '\n') line++;
     if (q) { if (c === '"') { if (t[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
     else if (c === '"' && !cell) q = true;
     else if (c === sep) { rows.at(-1).push(cell); cell = ''; }
-    else if (c === '\n') { rows.at(-1).push(cell.replace(/\r$/, '')); cell = ''; rows.push([]); }
+    else if (c === '\n') { rows.at(-1).push(cell.replace(/\r$/, '')); cell = ''; rows.push(row()); }
     else cell += c;
   }
   rows.at(-1).push(cell.replace(/\r$/, ''));
@@ -164,27 +165,40 @@ const NUMBER = /^[+\-−(]?\s?\d[\d.,' ]*[)-]?(\s?EUR|\s?€)?$/;
 const OUT = /^(af|afschrijving(en)?|debet|debit|d|s|soll|dbit|out|lastschrift)$/i;
 /** Column numbers when this row is the heading of a bank export, else null. The rows below must have a number in the amount column. */
 function heading(rows, at) {
-  const head = rows[at].map((k) => k.trim().toLowerCase()), find = (re) => head.findIndex((k) => re.test(k));
+  const head = rows[at].map((k) => k.trim().toLowerCase()), find = (re) => head.findIndex((k) => re.test(k)), all = (re) => head.flatMap((k, i) => (re.test(k) ? [i] : []));
   if (head.length < 2) return null;
   let amount = find(/^(bedrag|amount|betrag|transactiebedrag|montant|importe|importo|umsatz(?!typ|art|anz))/);
+  // Wise has a second export with a source and a target amount next to each other; PayPal calls the amount Gross.
+  const wise = { from: find(/^source amount/), to: find(/^target amount/), fee: find(/^source fee amount/), fromCcy: find(/^source currency/), toCcy: find(/^target currency/) }, both = amount < 0 && wise.from >= 0 && wise.to >= 0;
+  if (both) amount = wise.from;
+  if (amount < 0) amount = find(/^(gross|brutto|bruto)$/);
   if (amount < 0) amount = find(/bedrag|amount|betrag/);
   const c = {
     amount, credit: find(/^(credit|crédit|haben|gutschrift|bijschrijving|paid in|money in)\b(?!.*debit)/), debit: find(/^(debit|débit|debet|soll|belastung|afschrijving|paid out|money out)\b(?!.*credit)/),
-    dir: find(/af ?\/? ?bij|debit ?\/? ?credit|credit ?\/? ?deb[ie]t|soll ?\/ ?haben|^dc$|direction/), date: find(/datum|date|buchung(stag)?$/), state: find(/^(status|state|info)$/), ccy: head.flatMap((k, i) => (/^(currency|valuta|valutacode|munt|muntsoort|devise|devies|w.{1,2}hrung)$/.test(k) ? [i] : [])),
+    dir: find(/af ?\/? ?bij|debit ?\/? ?credit|credit ?\/? ?deb[ie]t|soll ?\/ ?haben|^dc$|direction/), date: [/^(completed date|date completed|finished on|booking date|buchungstag|buchungsdatum|datum|date)/, /datum|date|buchung(stag)?$/].map(find).find((i) => i >= 0) ?? -1, state: find(/^(status|state|info)$/),
+    ...(both && { wise }), fee: both ? wise.fee : head.includes('balance') ? find(/^fee$/) : -1, net: find(/^(net|netto)$/), memo: find(/^balance impact$/), balance: find(/^(saldo na |running balance$|balance$)/),
+    account: find(/^(auftragskonto|iban\/bban|rekening|rekeningnummer|account|account name)$/), iban: find(/^(tegenrekening|partner iban|counterparty$|payee account number|account number|kontonummer|beneficiary iban|iban$)/),
+    names: all(/^(naam \/ omschrijving|naam tegenpartij|naam|name|partner name|counterparty name|payer( name)?|payee( name)?|merchant|beg[uü]n?e?stigter|beguenstigter|auftraggeber|empf[aä]e?nger|zahlungspflichtig|zahlungsempf|source name|target name)/),
+    texts: all(/^(mededelingen|omschrijving(-\d)?|description|verwendungszweck|payment reference|reference|betalingskenmerk|invoice number|remittance|note)$/), ccy: head.flatMap((k, i) => (/^(currency|valuta|valutacode|munt|muntsoort|devise|devies|w.{1,2}hrung)$/.test(k) ? [i] : [])),
   };
   const cols = c.amount >= 0 ? [c.amount] : c.credit >= 0 ? [c.credit, c.debit].filter((i) => i >= 0) : [];
+  c.head = head;
   return cols.length && rows.slice(at + 1, at + 6).some((r) => cols.some((i) => NUMBER.test((r[i] || '').trim()))) ? c : null;
 }
 // Three Dutch exports have no heading. The balance or the direction column proves that we read the right column.
 function headless(rows) {
   const r = rows[0], cents = (s) => Math.round(Number(String(s).replace(/\.(?=\d{3}\b)/g, '').replace(',', '.')) * 100);
-  if (r.length >= 7 && /^(debet|credit)$/i.test(r[3]) && NUMBER.test(r[2])) return { amount: 2, dir: 3, date: 0 }; // Triodos
-  if (r.length >= 17 && /^[A-Z]{3}$/.test(r[7]) && /^[A-Z]{3}$/.test(r[9]) && NUMBER.test(r[10])) return { amount: 10, date: 0, ccy: [9] }; // ASN, SNS
-  if (r.length >= 8 && /^[A-Z]{3}$/.test(r[1]) && /^\d{8}$/.test(r[2]) && cents(r[4]) - cents(r[3]) === cents(r[6])) return { amount: 6, date: 2, ccy: [1] }; // ABN AMRO (tab)
+  if (r.length >= 7 && /^(debet|credit)$/i.test(r[3]) && NUMBER.test(r[2])) return { amount: 2, dir: 3, date: 0, account: 1, names: [4], iban: 5, texts: [7] }; // Triodos
+  if (r.length >= 17 && /^[A-Z]{3}$/.test(r[7]) && /^[A-Z]{3}$/.test(r[9]) && NUMBER.test(r[10])) return { amount: 10, date: 0, ccy: [9], account: 1, iban: 2, names: [3], texts: [17] }; // ASN, SNS
+  if (r.length >= 8 && /^[A-Z]{3}$/.test(r[1]) && /^\d{8}$/.test(r[2]) && cents(r[4]) - cents(r[3]) === cents(r[6])) return { amount: 6, date: 2, ccy: [1], account: 0, balance: 4, texts: [7] }; // ABN AMRO (tab)
   return null;
 }
-/** Every booking in a bank CSV: [{cent, text, date}], cent is negative for money out. Throws 'columns' when no amount column is recognised. */
-export function csvRows(text) {
+const NOT_BOOKED = /vorgemerkt|pending|revert|declin|failed|cancel|refunded|denied|expired|on hold|geweigerd|geannuleerd|refus|storniert/i;
+/**
+ * Every row of a bank CSV: {rows: [{nr, date, cent, ccy, name, iban, text, ref, account, status, line, balance, all}], unread, named}.
+ * status is '' for a booking, 'pending' for not booked or refused. unread = rows with a date but no amount. Throws 'columns' when no amount column is recognised.
+ */
+export function csvTable(text) {
   let best = null;
   for (const sep of [';', ',', '\t']) {
     const rows = parseCsv(text, sep);
@@ -195,17 +209,31 @@ export function csvRows(text) {
     if (!best && rows.length) { const c = headless(rows); if (c) best = { c, rows, width: 0 }; }
   }
   if (!best) throw new Error('columns');
-  const { c, rows } = best, cell = (r, i) => (i >= 0 ? (r[i] || '').trim() : '');
-  return rows.flatMap((r) => {
-    let cent = c.amount >= 0 ? signed(cell(r, c.amount)) : null;
-    if (c.amount < 0) { const plus = signed(cell(r, c.credit)), min = signed(cell(r, c.debit)); cent = plus ? Math.abs(plus) : min ? -Math.abs(min) : null; }
-    if (cent !== null && OUT.test(cell(r, c.dir ?? -1))) cent = -Math.abs(cent);
-    // Not booked yet, refused, or another currency: never counts as a payment.
-    if (cent === null || /vorgemerkt|pending|revert|declined|failed|geweigerd|refus/i.test(cell(r, c.state ?? -1))) return [];
-    if ((c.ccy || []).some((i) => /^[A-Z]{3}$/.test(cell(r, i)) && cell(r, i) !== 'EUR')) return [];
-    return [{ cent, text: r.join(' ').replace(/\s+/g, ' ').trim(), date: bankDate(cell(r, c.date ?? -1)) }];
+  const { c, rows } = best, cell = (r, i) => (i >= 0 ? (r[i] || '').trim() : ''), at = (r, i) => cell(r, i ?? -1), money = (s) => (/^[+-]?0+([.,]0+)?$/.test(s) ? 0 : signed(s));
+  // 12/28/2026 can only be American; then the whole file is.
+  const slash = rows.map((r) => /^(\d{1,2})\/(\d{1,2})\/\d{4}/.exec(at(r, c.date))).filter(Boolean), us = slash.some((m) => +m[2] > 12) && !slash.some((m) => +m[1] > 12);
+  const out = [], unread = [], names = c.names || [], own = (k, re) => re.test(c.head?.[k] || '');
+  rows.forEach((r, k) => {
+    let cent = c.amount >= 0 ? money(cell(r, c.amount)) : null, ccy = (c.ccy || []).map((i) => cell(r, i)).find((x) => /^[A-Z]{3}$/.test(x) && x !== 'EUR') || 'EUR', fee = 0;
+    if (c.amount < 0) { const plus = signed(cell(r, c.credit)), min = signed(cell(r, c.debit)); cent = plus ? Math.abs(plus) : min ? -Math.abs(min) : [c.credit, c.debit].some((i) => money(cell(r, i)) === 0) ? 0 : null; }
+    if (cent !== null && OUT.test(at(r, c.dir))) cent = -Math.abs(cent);
+    if (c.wise) { const inn = /^in$/i.test(at(r, c.dir)); ccy = cell(r, inn ? c.wise.toCcy : c.wise.fromCcy) || 'EUR'; if (inn) cent = money(cell(r, c.wise.to)); fee = inn ? 0 : -Math.abs(money(at(r, c.fee)) || 0); }
+    else if (c.net >= 0 && cent !== null) { const n = money(cell(r, c.net)); fee = n === null ? 0 : n - cent; }
+    else if (at(r, c.fee)) fee = -(money(at(r, c.fee)) || 0);
+    const date = bankDate(us ? at(r, c.date).replace(/^(\d{1,2})\/(\d{1,2})\//, '$2/$1/') : at(r, c.date));
+    if (cent === null) { if (isoDate(date)) unread.push(r.line); return; }
+    // Money that only moves between your own Wise balances, or a PayPal line that does not change the balance, is not a payment.
+    const status = NOT_BOOKED.test(at(r, c.state)) || (c.wise && /neutral/i.test(at(r, c.dir))) || /memo/i.test(at(r, c.memo)) ? 'pending' : '';
+    const side = names.filter((i) => own(i, cent < 0 ? /payee|target|empf|beg/ : /payer|source|auftrag|pflichtig/)), name = [...side, ...names.filter((i) => !own(i, cent < 0 ? /payer|source|pflichtig/ : /payee|target|zahlungsempf/))].map((i) => cell(r, i)).find(Boolean) || '';
+    const texts = (c.texts || []).map((i) => cell(r, i)).filter(Boolean), row = { nr: k + 1, line: r.line, date, value: date, cent, ccy, name, iban: cleanIban(at(r, c.iban)), text: tidy([...new Set(texts)].join(' ')), ref: '', account: at(r, c.account), status, balance: money(at(r, c.balance)), all: r.join(' ').replace(/\s+/g, ' ').trim() };
+    if (fee && !status) row.fee = fee;
+    out.push(row);
+    if (row.fee) out.push({ ...row, cent: fee, name: '', iban: '', text: `Fee ${row.text || row.name}`.trim(), all: '', balance: null, fee: 0, isFee: true });
   });
+  return { rows: out, unread, named: !!(names.length && c.texts?.length), balances: c.balance >= 0 };
 }
+/** Every booking in a bank CSV: [{cent, text, date}], cent is negative for money out. Not booked, refused or another currency never counts as a payment. */
+export const csvRows = (text) => csvTable(text).rows.filter((r) => r.cent && !r.status && r.ccy === 'EUR').map((r) => ({ cent: r.cent, text: r.all || r.text, date: r.date }));
 /** Bank CSV -> money received only. */
 export const readBankCsv = (text) => csvRows(text).filter((x) => x.cent > 0);
 
@@ -215,30 +243,43 @@ const tidy = (s) => ent(s).replace(/\s+/g, ' ').trim();
 const first = (x, re) => { const m = re.exec(x); return m ? tidy(m[1]) : ''; };
 const every = (x, re) => [...x.matchAll(re)].map((m) => tidy(m[1])).filter(Boolean);
 const part = (x, tag) => (new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(x) || [])[1] || '';
-/** {rows: [{date, value, cent, ccy, name, iban, text, ref, account, status}], accounts}. cent is negative for money out. Throws 'camt' for other files. */
+/** Line number of a position, for files where a person has to find the booking back. */
+const liner = (t) => { const at = []; for (let i = t.indexOf('\n'); i >= 0; i = t.indexOf('\n', i + 1)) at.push(i); return (pos) => { let a = 0, b = at.length; while (a < b) { const m = (a + b) >> 1; if (at[m] < pos) a = m + 1; else b = m; } return a + 1; }; };
+/**
+ * {rows: [{nr, line, date, value, cent, ccy, name, iban, text, ref, account, status, bank, empty}], accounts, statements, unread, version, cut}. cent is negative for money out.
+ * statements: [{account, ccy, open, close, sum, from, to}] with the balances the bank wrote in the file (null when it did not). Throws 'camt' for other files.
+ */
 export function camtRows(xml) {
-  const x = String(xml).replace(/<!--[\s\S]*?-->/g, '').replace(/<(\/?)[A-Za-z0-9_]+:/g, '<$1');
-  if (!/<BkToCstmr(Stmt|AcctRpt|DbtCdtNtfctn)>/.test(x)) throw new Error('camt');
-  const rows = [], accounts = new Set();
-  for (const [, , st] of x.matchAll(/<(Stmt|Rpt|Ntfctn)>([\s\S]*?)<\/\1>/g)) {
+  const x = String(xml).replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, '')).replace(/<(\/?)[A-Za-z0-9_]+:/g, '<$1');
+  if (!/<BkToCstmr(Stmt|AcctRpt|DbtCdtNtfctn)(V\d\d)?>/.test(x)) throw new Error('camt');
+  const rows = [], accounts = new Set(), statements = [], unread = [], line = liner(x); let nr = 0, exact = true;
+  for (const hit of x.matchAll(/<(Stmt|Rpt|Ntfctn)>([\s\S]*?)<\/\1>/g)) {
+    const st = hit[2], base = hit.index + hit[1].length + 2; let sum = 0, first1 = '', last1 = '';
     const acc = part(st.split('<Ntry>')[0], 'Acct'), account = first(acc, /<IBAN>([^<]+)</) || first(acc, /<Othr>\s*<Id>([^<]+)</);
     if (account) accounts.add(account);
-    for (const [, n] of st.matchAll(/<Ntry>([\s\S]*?)<\/Ntry>/g)) {
+    const saldo = (...codes) => { for (const code of codes) for (const [, b] of st.matchAll(/<Bal>([\s\S]*?)<\/Bal>/g)) { const m = first(part(b, 'Tp'), /<Cd>\s*([A-Z]{4})\s*</) === code && /<Amt Ccy="([A-Z]{3})">\s*([\d.]+)\s*</.exec(b); if (m) return { cent: Math.round(Number(m[2]) * 100) * (/<CdtDbtInd>\s*DBIT/.test(b) ? -1 : 1), ccy: m[1], date: first(part(b, 'Dt') || b, /([\d-]{10})/) }; } return null; };
+    for (const { 1: n, index } of st.matchAll(/<Ntry>([\s\S]*?)<\/Ntry>/g)) {
+      nr++;
       const head = n.split('<NtryDtls>')[0], date = (t) => first(part(head, t), /<(?:Dt|DtTm)>\s*([\d-]{10})/);
-      const reversal = /<RvslInd>\s*(true|1)\s*</.test(head), open = /PDNG|INFO/.test(part(head, 'Sts')), parts = [...n.matchAll(/<TxDtls>([\s\S]*?)<\/TxDtls>/g)].map((m) => m[1]);
+      const reversal = /<RvslInd>\s*(true|1)\s*</.test(head), open = /PDNG|INFO|FUTR/.test(part(head, 'Sts')), parts = [...n.matchAll(/<TxDtls>([\s\S]*?)<\/TxDtls>/g)].map((m) => m[1]);
       const money = (s) => { const m = /<Amt Ccy="([A-Z]{3})">\s*([\d.]+)\s*</.exec(s); return m && { ccy: m[1], cent: Math.round(Number(m[2]) * 100) }; };
-      const whole = money(head); if (!whole) continue;
+      const whole = money(head); if (!whole) { unread.push(line(base + index)); continue; }
+      if (/<Amt Ccy="[A-Z]{3}">\s*\d+\.\d\d\d*[1-9]/.test(head)) exact = false;
+      const booked = date('BookgDt') || date('ValDt'); if (!open) sum += /<CdtDbtInd>\s*DBIT/.test(head) ? -whole.cent : whole.cent; if (booked) { if (!first1 || booked < first1) first1 = booked; if (booked > last1) last1 = booked; }
+      const bank = first(head, /<AcctSvcrRef>([^<]+)</) || first(head, /<NtryRef>([^<]+)</), empty = /<(TxDtls|NtryDtls)\s*(\/>|>\s*<\/\1>)/.test(n);
       // Split a batch booking only when the parts add up to exactly the booked amount.
       const each = parts.map(money), split = parts.length > 1 && each.every((b) => b && b.ccy === whole.ccy) && each.reduce((a, b) => a + b.cent, 0) === whole.cent;
       (split ? parts : [parts.length === 1 ? parts[0] : n]).forEach((d, i) => {
         const out = /<CdtDbtInd>\s*DBIT/.test(head), b = split ? each[i] : whole, other = part(d, out ? 'Cdtr' : 'Dbtr');
         const text = [...every(d, /<Ustrd>([^<]*)</g), ...every(d, /<CdtrRefInf>[\s\S]*?<Ref>([^<]*)</g)];
-        rows.push({ date: date('BookgDt'), value: date('ValDt'), cent: out ? -b.cent : b.cent, ccy: b.ccy, name: first(other, /<Nm>([^<]+)</), iban: first(part(d, out ? 'CdtrAcct' : 'DbtrAcct'), /<IBAN>([^<]+)</),
+        rows.push({ nr, line: line(base + index), bank: bank && bank + (split ? '#' + i : ''), empty, date: date('BookgDt'), value: date('ValDt'), cent: out ? -b.cent : b.cent, ccy: b.ccy, name: first(other, /<Nm>([^<]+)</), iban: first(part(d, out ? 'CdtrAcct' : 'DbtrAcct'), /<IBAN>([^<]+)</),
           text: text.join(' ') || first(n, /<AddtlNtryInf>([^<]*)</), ref: every(d, /<EndToEndId>([^<]*)</g).filter((r) => r !== 'NOTPROVIDED').join(' '), account, status: reversal ? 'reversal' : open ? 'pending' : '' });
       });
     }
+    const open = saldo('OPBD', 'PRCD'), close = saldo('CLBD');
+    statements.push({ account, ccy: (open || close)?.ccy || first(acc, /<Ccy>([A-Z]{3})</), open: open?.cent ?? null, close: close?.cent ?? null, sum: exact ? sum : null, from: first1 || open?.date || '', to: last1 || close?.date || '', end: close?.date || last1 });
   }
-  return { rows, accounts: [...accounts] };
+  return { rows, accounts: [...accounts], statements, unread, version: (/camt\.05[234]\.001\.\d\d/.exec(xml) || [''])[0], cut: !/<\/Document>\s*$/.test(x) };
 }
 
 // ---------------------------------------------------------------- bank file: MT940 (SWIFT)
@@ -246,25 +287,27 @@ export function camtRows(xml) {
 export function mt940Rows(text) {
   const t = String(text).replace(/\r\n?/g, '\n');
   if (!/^:?\s*:61:/m.test(t) && !/^:6[02][FM]:/m.test(t)) throw new Error('mt940');
-  const rows = [], accounts = new Set(); let account = '', ccy = 'EUR', row = null;
-  for (const [, tag, raw] of t.matchAll(/^:(\d{2}[A-Z]?):([\s\S]*?)(?=\n:\d{2}[A-Z]?:|\n-\}?|(?![\s\S]))/gm)) {
+  const rows = [], accounts = new Set(), statements = [], unread = [], line = liner(t); let account = '', ccy = 'EUR', row = null, nr = 0, now = null;
+  const saldo = (s) => { const m = /^([CD])(\d{2})(\d{2})(\d{2})([A-Z]{3})(\d+)(?:,(\d*))?/.exec(s.trim()); return m && { cent: (+m[6] * 100 + +((m[7] || '') + '00').slice(0, 2)) * (m[1] === 'D' ? -1 : 1), ccy: m[5], date: `20${m[2]}-${m[3]}-${m[4]}` }; };
+  for (const { 1: tag, 2: raw, index } of t.matchAll(/^:(\d{2}[A-Z]?):([\s\S]*?)(?=\n:\d{2}[A-Z]?:|\n-\}?|(?![\s\S]))/gm)) {
     if (tag === '25') {
       const line = raw.split('\n')[0].trim(), i = (/[A-Z]{2}\d{2}[A-Z0-9]{11,30}/.exec(line) || [''])[0].slice(0, SEPA[(/[A-Z]{2}(?=\d{2}[A-Z0-9]{11})/.exec(line) || [])[0]] || 34);
       account = i || line.replace(/\s?[A-Z]{3}$/, ''); accounts.add(account); row = null;
     }
-    else if (/^60[FM]$/.test(tag)) { ccy = (/^[CD]\d{6}([A-Z]{3})/.exec(raw) || [0, ccy])[1]; row = null; }
+    else if (/^60[FM]$/.test(tag)) { const b = saldo(raw); ccy = b?.ccy || ccy; row = null; now = { account, ccy, open: b?.cent ?? null, close: null, sum: 0, from: '', to: '', end: '' }; statements.push(now); }
+    else if (/^62[FM]$/.test(tag)) { const b = saldo(raw); if (now && b) { now.close = b.cent; now.end = b.date; now.from ||= b.date; now.to ||= b.date; } row = null; }
     else if (tag === '61') {
-      const m = /^(\d{2})(\d{2})(\d{2})(\d{4})?(R?[CD])[A-Z]?(\d[\d ]*(?:,\d*)?)\s?[A-Z][A-Z0-9]{2,3}([^\n]*)/.exec(raw.trim());
-      if (!m) { row = null; continue; }
+      const m = /^(\d{2})(\d{2})(\d{2})(?:(\d{4})| {4})?(R?[CD])[A-Z]?(\d[\d ]*(?:,\d*)?)\s?[A-Z](?:[A-Z0-9]{2,3}| {3})([^\n]*)/.exec(raw.trim());
+      nr++; if (!m) { row = null; unread.push(line(index)); continue; }
       const value = `20${m[1]}-${m[2]}-${m[3]}`, plus = m[5] === 'C' || m[5] === 'RD', [heel, dec = ''] = m[6].replace(/ /g, '').split(',');
-      // The booking date has no year; around New Year it can fall in the year next to the value date.
+      // Citi and ASN leave four spaces when there is no booking date. The booking date has no year; around New Year it can fall in the year next to the value date.
       let year = 2000 + +m[1]; if (m[4]) { const diff = +m[4].slice(0, 2) - +m[2]; year += diff > 6 ? -1 : diff < -6 ? 1 : 0; }
       const cent = +heel * 100 + +(dec + '00').slice(0, 2);
-      row = { date: m[4] ? `${year}-${m[4].slice(0, 2)}-${m[4].slice(2)}` : value, value, cent: plus ? cent : -cent, ccy, name: '', iban: '', text: '', ref: m[7].split('//')[0].trim().replace(/^(NONREF|EREF\+?|PREF|MARF|KREF\+?)$/i, ''), account, status: m[5][0] === 'R' ? 'reversal' : '' };
-      rows.push(row);
+      row = { nr, line: line(index), bank: (m[7].split('//')[1] || '').trim(), date: m[4] ? `${year}-${m[4].slice(0, 2)}-${m[4].slice(2)}` : value, value, cent: plus ? cent : -cent, ccy, name: '', iban: '', text: '', ref: m[7].split('//')[0].trim().replace(/^(NONREF|EREF\+?|PREF|MARF|KREF\+?)$/i, ''), account, status: m[5][0] === 'R' ? 'reversal' : '' };
+      rows.push(row); if (now) { now.sum += row.cent; if (!now.from || row.date < now.from) now.from = row.date; if (row.date > now.to) now.to = row.date; }
     } else if (tag === '86' && row) { Object.assign(row, mt86(raw, row.ref)); row = null; }
   }
-  return { rows, accounts: [...accounts] };
+  return { rows, accounts: [...accounts], statements, unread, version: 'MT940', cut: statements.length > 0 && now.close === null };
 }
 /** The description line comes in three styles: /NAME/x/REMI/y (Dutch banks), ?20x?32y (German banks) or free text. */
 function mt86(raw, ref) {

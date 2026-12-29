@@ -1,0 +1,143 @@
+// Checks a bank file before it goes into an accounting program: which accounts, do the balances add up, which booking is odd, and will that program take it.
+// Pure functions: no network, no DOM. MIT licence. The web page and the check_bank_file tool use this one file.
+import { decode, camtRows, mt940Rows, csvTable, cleanIban } from './core.mjs';
+
+/** What each program says about bank files, read on 29 December 2026 on the page in `src`. takes = formats; one = one account per import. */
+export const PROGRAMS = {
+  odoo: { name: 'Odoo', takes: ['camt', 'csv'], src: 'https://www.odoo.com/documentation/19.0/applications/finance/accounting/bank/transactions.html' },
+  erpnext: { name: 'ERPNext', takes: ['csv'], src: 'https://github.com/frappe/erpnext/blob/version-16/erpnext/accounts/doctype/bank_statement_import/bank_statement_import.py' },
+  manager: { name: 'Manager', takes: ['camt', 'mt940', 'csv'], one: true, src: 'https://www2.manager.io/guides/9240' },
+  moneybird: { name: 'Moneybird', takes: ['camt', 'mt940'], src: 'https://www.moneybird.nl/helpcenter/nl/articles/207567-transactiebestand-uploaden' },
+  snelstart: { name: 'SnelStart', takes: ['camt', 'mt940'], days: 100, src: 'https://kennispleinweb.snelstart.nl/nl/bankafschriften-handmatig-inlezen-in-snelstart-web' },
+  quickbooks: { name: 'QuickBooks Online', takes: ['csv'], rows: 999, bytes: 340_000, src: 'https://quickbooks.intuit.com/learn-support/en-global/help-article/import-transactions/manually-upload-transactions-quickbooks-online/L0rE9OXBz_ROW_en' },
+  xero: { name: 'Xero', takes: ['csv'], one: true, rows: 99_999, src: 'https://central.xero.com/0/article/Import-a-CSV-bank-statement' },
+  lexware: { name: 'Lexware Office', takes: ['csv'], bytes: 4_900_000, src: 'https://help.lexware.de/de-form/articles/548881-umsatze-per-csv-datei-importieren' },
+};
+
+const key = (r) => `${r.account}|${r.ccy}`;
+const groupBy = (list, f) => { const m = new Map(); for (const x of list) { const k = f(x); m.has(k) ? m.get(k).push(x) : m.set(k, [x]); } return m; };
+
+/** A CSV has no opening and closing balance, but a balance column proves the same thing row by row. Works in both directions: banks list newest first or last. */
+function fromBalances(rows) {
+  const statements = [], gaps = [];
+  for (const list of groupBy(rows.filter((r) => !r.status && !r.isFee), key).values()) {
+    const { account, ccy } = list[0], total = (r) => r.cent + (r.fee || 0), sum = list.reduce((a, r) => a + total(r), 0), days = list.map((r) => r.date).filter(Boolean).sort();
+    const s = { account, ccy, open: null, close: null, sum, from: days[0] || '', to: days.at(-1) || '', end: days.at(-1) || '' };
+    if (list.every((r) => r.balance !== null)) {
+      const off = (before, after) => after.balance - before.balance - total(after), up = [], down = [];
+      for (let i = 1; i < list.length; i++) { const a = off(list[i - 1], list[i]), b = off(list[i], list[i - 1]); if (a) up.push([list[i - 1], list[i], a]); if (b) down.push([list[i], list[i - 1], b]); }
+      const asc = up.length <= down.length, bad = asc ? up : down, [start, stop] = asc ? [list[0], list.at(-1)] : [list.at(-1), list[0]];
+      if (bad.length <= Math.max(1, list.length / 10)) { s.open = start.balance - total(start); s.close = stop.balance; if (bad.length) s.sum = s.close - s.open; for (const [a, b, cent] of bad) gaps.push({ account, ccy, from: a.date, to: b.date, cent, rows: [a, b] }); }
+    }
+    statements.push(s);
+  }
+  return { statements, gaps };
+}
+function read(input) {
+  const text = decode(input);
+  for (const [format, f] of [['camt', camtRows], ['mt940', mt940Rows]]) { let r; try { r = f(text); } catch { continue; } return { format, gaps: [], named: true, ...r }; }
+  const c = csvTable(text); return { format: 'csv', version: 'CSV', cut: false, ...c, ...fromBalances(c.rows) };
+}
+/** The closing balance of one statement is the opening balance of the next. Statements of one day can be listed in either order. */
+function chain(list) {
+  const known = list.filter((s) => s.open !== null && s.close !== null), sort = (l) => l.sort((a, b) => (a.end < b.end ? -1 : a.end > b.end ? 1 : 0));
+  const breaks = (l) => l.slice(1).flatMap((s, i) => (l[i].close === s.open ? [] : [{ account: s.account, ccy: s.ccy, from: l[i].to, to: s.from, cent: s.open - l[i].close, rows: [] }]));
+  const one = breaks(sort([...known])), two = breaks(sort([...known].reverse())); return two.length < one.length ? two : one;
+}
+const ODD = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffd]|\u00c3[\u0080-\u00bf\u0192\u201a-\u2030\u0152\u0153\u0160\u0161\u0178\u017d\u017e]|\u00e2\u201a\u00ac|\u00e2\u20ac/;
+
+/**
+ * files: [[name, text or bytes], ...] -> {formats, versions, count, from, to, accounts, rows, findings}.
+ * accounts: [{account, ccy, count, in, out, open, close, balance: 'ok' | 'off' | 'none'}]; findings: [{code, level: 'bad' | 'look' | 'info', rows, ...}], worst first.
+ * Throws 'columns' (with .file) when a file is not a bank file we can read.
+ */
+export function checkBankFiles(files) {
+  const parts = files.map(([name, data]) => { try { return { name, ...read(data) }; } catch (e) { e.file = name; throw e; } });
+  const rows = parts.flatMap((p) => p.rows.map((r) => ({ ...r, file: p.name, line: r.line ?? null }))), booked = rows.filter((r) => r.status !== 'pending'), findings = [];
+  const add = (code, level, list, more = {}) => { if (list.length) findings.push({ code, level, rows: list.filter((x) => x?.cent !== undefined && x.nr), n: list.length, ...more }); };
+  add('cut', 'bad', parts.filter((p) => p.cut), { files: parts.filter((p) => p.cut).map((p) => p.name) });
+  for (const p of parts) add('unread', 'bad', p.unread || [], { file: p.name, lines: p.unread, format: p.format });
+  // The same statement in two files (or twice in one) would book every payment twice.
+  const all = parts.flatMap((p) => p.statements.map((s) => ({ ...s, csv: p.format === 'csv' }))), seen = new Map(), statements = [];
+  for (const s of all) { const k = s.csv || s.open === null || (!s.sum && s.open === s.close) ? Symbol('one') : [s.account, s.ccy, s.open, s.close, s.sum, s.from, s.to].join('|'); if (seen.has(k)) seen.get(k).again = (seen.get(k).again || 1) + 1; else { seen.set(k, s); statements.push(s); } }
+  const twice = statements.filter((s) => s.again); add('twice', 'bad', twice, { statements: twice });
+  const off = statements.filter((s) => s.open !== null && s.close !== null && s.sum !== null && s.open + s.sum !== s.close); add('balance', 'bad', off, { statements: off.map((s) => ({ ...s, diff: s.close - s.open - s.sum })) });
+  const gaps = [...parts.flatMap((p) => p.gaps), ...[...groupBy(statements, key).values()].flatMap(chain)]; if (gaps.length) findings.push({ code: 'gap', level: 'bad', rows: gaps.flatMap((g) => g.rows), n: gaps.length, gaps });
+  add('nodate', 'bad', booked.filter((r) => !/^\d{4}-\d\d-\d\d$/.test(r.date || r.value)));
+  const accounts = [...groupBy(rows, key).values()].map((l) => {
+    const st = statements.filter((s) => key({ account: s.account, ccy: s.ccy || l[0].ccy }) === key(l[0])), b = l.filter((r) => r.status !== 'pending'), days = b.map((r) => r.date || r.value).filter(Boolean).sort(), known = st.filter((s) => s.open !== null && s.close !== null && s.sum !== null).sort((x, y) => (x.end < y.end ? -1 : x.end > y.end ? 1 : 0));
+    const bad = [...off, ...gaps].some((g) => g.account === l[0].account && g.ccy === l[0].ccy), sum = (f) => b.filter(f).reduce((a, r) => a + r.cent, 0);
+    return { account: l[0].account, ccy: l[0].ccy, count: b.filter((r) => !r.isFee).length, in: sum((r) => r.cent > 0), out: sum((r) => r.cent < 0), from: days[0] || '', to: days.at(-1) || '', open: known[0]?.open ?? null, close: known.at(-1)?.close ?? null, balance: bad ? 'off' : known.length && known.length === st.length ? 'ok' : 'none' };
+  });
+  if (accounts.length > 1) findings.push({ code: 'accounts', level: 'look', rows: [], n: accounts.length });
+  // Exactly the same booking twice. A different bank reference proves that they are two payments.
+  const twin = twice.length ? [] : [...groupBy(booked.filter((r) => !r.isFee && r.cent), (r) => [key(r), r.date, r.cent, r.name, r.iban, r.text, r.ref, r.bank || '', r.balance ?? ''].join('|')).values()].filter((l) => l.length > 1).flat(); add('double', 'look', twin);
+  const named = new Set(parts.filter((p) => p.named).map((p) => p.name)), real = booked.filter((r) => named.has(r.file) && !r.isFee);
+  add('nodesc', 'look', real.filter((r) => !r.text || r.empty));
+  add('chars', 'look', booked.filter((r) => ODD.test([r.name, r.text, r.ref].join(' '))));
+  add('pending', 'info', rows.filter((r) => r.status === 'pending'));
+  add('reversal', 'info', rows.filter((r) => r.status === 'reversal'));
+  const days = booked.map((r) => r.date || r.value).filter(Boolean).sort();
+  return { formats: [...new Set(parts.map((p) => p.format))], versions: [...new Set(parts.map((p) => p.version).filter(Boolean))], count: booked.filter((r) => !r.isFee).length, from: days[0] || '', to: days.at(-1) || '', accounts, rows, findings, noname: real.filter((r) => !r.name).length };
+}
+
+/** Will this program take the file? -> {ok, reasons: [code...], make: 'csv' | 'split' | null}. The codes are explained in the page and in the tool. */
+export function checkFor(report, id) {
+  const p = PROGRAMS[id], has = (c) => report.findings.some((f) => f.code === c), reasons = [], csv = p.takes.includes('csv'), native = report.formats.every((f) => p.takes.includes(f));
+  if (!native) reasons.push(id === 'erpnext' && report.formats.includes('mt940') ? 'erp15' : 'format');
+  if (p.one && report.accounts.length > 1) reasons.push('one');
+  const foreign = report.accounts.some((a) => a.ccy !== 'EUR'); if (foreign && (id === 'snelstart' || (id === 'moneybird' && report.formats.includes('mt940')))) reasons.push('ccy');
+  if (id === 'snelstart' && report.formats.includes('mt940') && report.accounts.some((a) => /^NL\d\dRABO/.test(a.account))) reasons.push('rabo');
+  if (id === 'lexware' && (has('nodesc') || report.noname)) reasons.push('empty');
+  if (id === 'manager' && report.rows.some((r) => r.empty)) reasons.push('oldmanager');
+  if (p.rows && report.accounts.some((a) => a.count > p.rows)) reasons.push('rows');
+  if (p.days && report.from && (Date.parse(report.to) - Date.parse(report.from)) / 864e5 > p.days) reasons.push('long');
+  return { ok: !reasons.length && !report.findings.some((f) => f.level === 'bad'), reasons, make: csv ? 'csv' : report.accounts.length > 1 && !report.formats.includes('csv') ? 'split' : null };
+}
+
+const eu = (d) => d.split('-').reverse(), amount = (c) => (c / 100).toFixed(2), uniq = (...l) => l.filter((x, i) => x && !l.slice(0, i).some((y) => y && y.includes(x))).join(' ');
+const LAYOUT = {
+  odoo: { head: ['Date', 'Label', 'Partner Name', 'Bank Account Number', 'Amount'], row: (r) => [r.day, r.label, r.name, r.iban, amount(r.cent)] },
+  erpnext: { head: ['Date', 'Deposit', 'Withdrawal', 'Description', 'Reference Number', 'Bank Account', 'Currency'], row: (r) => [r.day, r.cent > 0 ? amount(r.cent) : '', r.cent < 0 ? amount(-r.cent) : '', r.full, r.ref, r.account, r.ccy] },
+  manager: { head: ['Date', 'Description', 'Reference', 'Amount'], row: (r) => [r.day, r.full, r.ref, amount(r.cent)] },
+  quickbooks: { head: ['Date', 'Description', 'Amount'], row: (r) => [eu(r.day).join('/'), r.full, amount(r.cent)] },
+  xero: { head: ['Date', 'Amount', 'Payee', 'Description', 'Reference'], row: (r) => [eu(r.day).join('/'), amount(r.cent), r.name, r.label, r.ref] },
+  lexware: { sep: ';', head: ['Buchungsdatum', 'Auftraggeber/Empfänger', 'Verwendungszweck', 'Betrag'], row: (r) => [eu(r.day).join('.'), r.name || 'Unbekannt', r.label, amount(r.cent).replace('.', ',')], none: 'Ohne Verwendungszweck' },
+};
+// A cell that starts with = + - @ would run as a formula when somebody opens the file in Excel. A space in front keeps it text and importers trim it.
+const cell = (v, sep) => { const s = String(v ?? '').replace(/[\r\n\t]+/g, ' ').replace(/^(?=[=+@]|-(?!\d+[.,]\d\d$))/, ' '); return s.includes(sep) || /["]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+/** One CSV per account and currency in the columns of that program: [{name, text, rows}]. perFile splits further; limits of the program itself always count. Not booked and 0.00 rows stay out. */
+export function makeCsv(report, id, { perFile = 0 } = {}) {
+  const l = LAYOUT[id], p = PROGRAMS[id], sep = l.sep || ',', max = Math.min(perFile || Infinity, p.rows || Infinity), size = (s) => new TextEncoder().encode(s).length, files = [];
+  for (const list of groupBy(report.rows.filter((r) => r.cent && r.status !== 'pending' && /^\d{4}-/.test(r.date || r.value)), key).values()) {
+    const chunks = [[]]; let bytes = 0;
+    for (const r of list) {
+      const label = uniq(r.text, r.ref) || l.none || r.name || 'No description', line = l.row({ ...r, day: r.date || r.value, label, full: [r.name, uniq(r.text, r.ref)].filter(Boolean).join(' - ') || 'No description' }).map((v) => cell(v, sep)).join(sep), n = size(line) + 2;
+      if (chunks.at(-1).length >= max || (p.bytes && bytes + n > p.bytes)) { chunks.push([]); bytes = 0; } chunks.at(-1).push(line); bytes += n;
+    }
+    chunks.forEach((c, i) => files.push({ name: `${id}-${[cleanIban(list[0].account).replace(/[^A-Z0-9]/g, '') || 'bank', list[0].ccy, ...(chunks.length > 1 ? [String(i + 1).padStart(2, '0')] : [])].join('-')}.csv`, rows: c.length, text: [l.head.join(sep), ...c].join('\r\n') + '\r\n' }));
+  }
+  return files;
+}
+
+/** One CAMT or MT940 file with several accounts -> one file per account, with the bank's own lines unchanged: [{account, name, text}]. */
+export function splitByAccount(input) {
+  const text = decode(input), out = new Map(), put = (a, s) => out.set(a, (out.get(a) || '') + s);
+  if (/<(?:[\w-]+:)?BkToCstmr/.test(text)) {
+    const hits = [...text.matchAll(/<((?:[\w-]+:)?(?:Stmt|Rpt|Ntfctn))>[\s\S]*?<\/\1>\s*/g)]; if (!hits.length) return [];
+    const before = text.slice(0, hits[0].index).replace(/^(\ufeff?<\?xml[^>]*encoding=["'])[^"']+/i, '$1UTF-8'), after = text.slice(hits.at(-1).index + hits.at(-1)[0].length);
+    for (const h of hits) put(camtRows(`<Document><BkToCstmrStmt>${h[0]}</BkToCstmrStmt></Document>`).accounts[0] || 'bank', h[0]);
+    return [...out].map(([account, s]) => ({ account, name: `camt-${account.replace(/[^A-Za-z0-9]/g, '')}.xml`, text: before + s + after }));
+  }
+  // MT940: a statement runs from :20: to the line with a dash. Some banks write one header above the whole file, others above every statement.
+  const lines = text.match(/[^\n]*\n|[^\n]+$/g) || [], top = lines.findIndex((r) => /^\s*:20:/.test(r)); if (top < 0) return [];
+  const blocks = []; let head = lines.slice(0, top).join(''), wait = head, now = null;
+  for (const r of lines.slice(top)) {
+    if (/^\s*:20:/.test(r)) { if (now) blocks.push(now); now = { own: wait, body: r, done: false }; wait = ''; }
+    else if (now.done && !/^\s*:\d\d/.test(r)) wait += r;
+    else { now.body += r; if (/^-/.test(r)) now.done = true; }
+  }
+  blocks.push(now); const shared = blocks.length > 1 && blocks.slice(1).every((b) => !b.own.trim()) ? head : '';
+  for (const b of blocks) { const a = mt940Rows(b.body + '\n').accounts[0] || 'bank'; put(a, (shared ? (out.has(a) ? '' : shared) : b.own) + b.body.replace(/([^\n])$/, '$1\r\n')); }
+  return [...out].map(([account, s]) => ({ account, name: `mt940-${account.replace(/[^A-Za-z0-9]/g, '')}.sta`, text: s }));
+}

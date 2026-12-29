@@ -34,6 +34,7 @@ Then ask, for example:
 - "Is this IBAN typed correctly?"
 - "Here is my bank file and my list of open invoices. Who paid?"
 - "Make one payment file for my bank from all invoices in this folder."
+- "Is this bank file complete, and will Xero take it?"
 
 | Tool | What it does |
 | --- | --- |
@@ -41,12 +42,13 @@ Then ask, for example:
 | `check_payment` | Checks an IBAN, an RF reference or the text of a scanned QR code |
 | `create_reference` | Makes an RF reference (ISO 11649) with check digits |
 | `match_payments` | Compares open invoices with a bank file: paid, check or not found |
+| `check_bank_file` | Finds what is wrong with a bank file before it goes into your books: missing days, double bookings, balances that do not add up. Says if your accounting program takes it and can write files that fit |
 | `read_bank_statement` | Returns totals and bookings from a bank file |
 | `make_payment_file` | Reads e-invoices (XRechnung, Peppol UBL, CII, ZUGFeRD and Factur-X) and writes one SEPA file (pain.001) that you upload to your bank |
 
 ### What the assistant gets to see
 
-`match_payments` returns only the invoices you asked about. The rest of the statement stays out of the conversation. `read_bank_statement` does return names and account numbers, and your AI app sends those to its model like anything else in the chat. Both tools refuse files without a bank file extension (`.xml`, `.sta`, `.940`, `.csv`, `.txt`, `.zip` and a few others) and files without bookings in them. A spreadsheet export with an amount column does look like a bank file, so only give it paths you mean.
+`match_payments` returns only the invoices you asked about. The rest of the statement stays out of the conversation. `check_bank_file` returns account numbers, dates and amounts, but no names and no descriptions. `read_bank_statement` does return names and account numbers, and your AI app sends those to its model like anything else in the chat. All three refuse files without a bank file extension (`.xml`, `.sta`, `.940`, `.csv`, `.txt`, `.zip` and a few others) and files without bookings in them. A spreadsheet export with an amount column does look like a bank file, so only give it paths you mean.
 
 ### Paying many invoices at once
 
@@ -54,7 +56,20 @@ Then ask, for example:
 
 The file does not pay anything. You upload it to your online bank and approve it there. Compare the account number of a new supplier with a source you trust first: an invoice can be forged, and this tool cannot see that.
 
-No other tool writes files.
+### Checking a bank file before bookkeeping
+
+`check_bank_file` takes one or more files (CAMT, MT940 or CSV, also zipped) and answers what an accounting program often does not tell you:
+
+- Do the bookings add up to the closing balance? If not, by how much?
+- Is a piece missing between two statements?
+- Is a statement in there twice, or are two bookings exactly the same?
+- Is the file cut off, or are its letters broken?
+
+Name your program and it also says if that program takes the file: Odoo, ERPNext, Manager, Moneybird, SnelStart, QuickBooks Online, Xero or Lexware Office. With `save_in` it writes a CSV in the columns of that program, or one file per account. We took the rules from the help pages and the source code of those programs on 29 December 2026; each answer links to the page. We have not imported the files into every program, so try one small file first.
+
+A CSV without a balance column cannot prove that nothing is missing. The answer says so.
+
+Only `make_payment_file` and `check_bank_file` write files, and only when you give a place to save. An existing file is never replaced.
 
 ## Use it in code
 
@@ -103,8 +118,8 @@ Checked by hand against public sample files (not in this repository) in the form
 ## Privacy Policy
 
 - **Collected by us:** nothing. The server sends nothing to Haven Digital Ltd or anyone else.
-- **Use and storage:** it reads only the files whose path you or your assistant give it, and keeps nothing after the answer. `make_payment_file` saves the file you asked for, on your computer.
-- **Shared with others:** the answer of a tool goes to your AI app and its model, like the rest of your conversation. `match_payments` returns only the matches; `read_bank_statement` returns names and account numbers. The two links from `create_payment_qr` hold the payment details behind the `#`, a part that browsers do not send to a server.
+- **Use and storage:** it reads only the files whose path you or your assistant give it, and keeps nothing after the answer. `make_payment_file` and `check_bank_file` save the files you asked for, on your computer.
+- **Shared with others:** the answer of a tool goes to your AI app and its model, like the rest of your conversation. `match_payments` returns only the matches; `check_bank_file` returns account numbers, dates and amounts; `read_bank_statement` returns names and account numbers. The two links from `create_payment_qr` hold the payment details behind the `#`, a part that browsers do not send to a server.
 - **How long:** we hold no data, so there is nothing to delete on our side.
 - **Contact:** mike@havendigital.co.uk. Full text: https://billhaven.app/privacy/
 

@@ -21,8 +21,8 @@ test('payment file: refuses what it cannot be sure about', () => {
   const bad = call({ save_as: to, payments: [{ name: 'x', iban: 'NL91ABNA0417164301', amount: '1.00' }, { name: '', iban: NL, amount: 'soon' }] }); assert.ok(bad.isError); assert.deepEqual(bad.structuredContent.left_out.map((x) => x.why), ['IBAN is not valid', 'name is missing; amount is missing or not readable']); assert.ok(!fs.existsSync(to));
   assert.equal(pdfXml(new Uint8Array(pdf('<html></html>'))).length, 0);
 });
-test('payment file: the tool list says that this one writes', () => {
-  const t = handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }).result.tools; assert.equal(t.length, 6); assert.deepEqual(t.filter((x) => !x.annotations.readOnlyHint).map((x) => x.name), ['make_payment_file']);
+test('the tool list says which two tools can write', () => {
+  const t = handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }).result.tools; assert.equal(t.length, 7); assert.deepEqual(t.filter((x) => !x.annotations.readOnlyHint).map((x) => x.name), ['make_payment_file', 'check_bank_file']);
 });
 test('payment file: an account in another name is pointed out, and a file made to waste time is given up quickly', () => {
   const f = path.join(dir, 'other.xml'); fs.writeFileSync(f, ubl('T-9', 'Deutsche Telekom', DE, '10.00').replace(`<cbc:ID>${DE}</cbc:ID>`, `<cbc:ID>${DE}</cbc:ID><cbc:Name>J. Doe</cbc:Name>`));
@@ -34,4 +34,9 @@ test('payment file: links in a folder count, two invoices in one PDF and an impo
   const s = call({ save_as: path.join(dir, 'box.xml'), invoices: [box], payments: [{ name: 'Shop', iban: NL, amount: '1.00', reference: 'Счёт-17' }] }).structuredContent;
   assert.deepEqual(s.left_out.map((x) => [x.from, x.why.slice(0, 22)]), [['sub', 'folder, not opened'], ['two.pdf', 'two different invoices']]); assert.deepEqual(s.list.map((x) => x.reference), ['-17', 'RE-1']); assert.match(s.list[0].check, /some letters/);
   assert.match(call({ save_as: path.join(dir, 'd.xml'), payments: [{ name: 'x', iban: NL, amount: '1.00' }], date: '2027-02-30' }).content[0].text, /today or later/);
+});
+test('payment file: credit notes and other currencies stay out, whatever way they are written', () => {
+  const box = path.join(dir, 'odd'); fs.mkdirSync(box); const w = (n, x) => fs.writeFileSync(path.join(box, n), x), base = ubl('K-1', 'Kaas BV', NL, '50.00');
+  w('a-credit381.xml', base.replace('>380<', '>381<')); w('b-creditnote.xml', base.replaceAll('Invoice', 'CreditNote')); w('c-dollar.xml', base.replace('>EUR<', '>USD<')); w('d-pound.xml', base.replace('>EUR<', '>GBP<')); w('e-minus.xml', ubl('K-2', 'Kaas BV', NL, '-50.00')); w('f-good.xml', ubl('K-3', 'Kaas BV', NL, '12.00'));
+  const s = call({ save_as: path.join(dir, 'odd-pay.xml'), invoices: [box] }).structuredContent; assert.deepEqual([s.payments, s.total, s.list[0].from], [1, '12.00', 'f-good.xml']); assert.deepEqual(s.left_out.map((x) => x.from).sort(), ['a-credit381.xml', 'b-creditnote.xml', 'c-dollar.xml', 'd-pound.xml', 'e-minus.xml']); assert.ok(s.left_out.every((x) => x.why));
 });

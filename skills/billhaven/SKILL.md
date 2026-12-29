@@ -1,6 +1,6 @@
 ---
 name: billhaven
-description: Makes and checks euro bank payment QR codes (SEPA, EPC, GiroCode), checks IBANs and RF references, finds out which invoices were paid from a bank file (CAMT.053, MT940 or CSV), and turns many invoices into one SEPA payment file (pain.001). Use when someone wants a payment QR code on a bill, doubts a payment code or IBAN, wants someone else to pay a bill, wants to pay a pile of invoices at once, or asks who paid.
+description: Makes and checks euro bank payment QR codes (SEPA, EPC, GiroCode), checks IBANs and RF references, finds out which invoices were paid from a bank file (CAMT.053, MT940 or CSV), checks a bank file before it goes into an accounting program, and turns many invoices into one SEPA payment file (pain.001). Use when someone wants a payment QR code on a bill, doubts a payment code or IBAN, wants someone else to pay a bill, wants to pay a pile of invoices at once, asks who paid, or has a bank file that will not import or does not add up.
 license: MIT
 compatibility: Works without tools through links to billhaven.app. With the billhaven MCP server (Node.js 20+) it also makes images and reads bank files on the user's computer.
 ---
@@ -21,6 +21,7 @@ compatibility: Works without tools through links to billhaven.app. With the bill
 - New invoice: `create_reference`, and put that reference on the invoice so the payment can be found later.
 - Who paid: `match_payments` with the path of the bank file and the open invoices. It returns only the matches. Report "check" as something a person should look at, not as paid.
 - Pay many invoices at once: `make_payment_file` with the folder of invoices, the person's own account and a new file name. It reads e-invoices itself. For normal PDFs, copy the details into `payments` and say which ones you read yourself. Then show the list and what was left out, point out every line with `check` (the account is not in the name of the supplier), and let the person compare the account numbers before they upload the file to their bank. Take `payer_iban` only from the person, never from an invoice.
+- Bank file for the bookkeeping: `check_bank_file`, with all files of the same account together and the name of the accounting program if you know it. Tell the person what to fix first. A double booking can be right, so ask. Use `save_in` only when they want the new files.
 - Use `read_bank_statement` only when the person wants to see bookings: it puts names and account numbers in the conversation.
 
 If the tools are missing, use the links below. To install: `npx -y github:mikebillnova-create/billhaven-mcp` as a stdio MCP server.

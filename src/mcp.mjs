@@ -1,22 +1,31 @@
 #!/usr/bin/env node
-// Local MCP server over stdio. Makes no network calls. It reads bank and invoice files only when a tool is called with their path. Only make_payment_file writes: one new .xml file, never over an existing one.
-import { readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+// Local MCP server over stdio. Makes no network calls. It reads bank and invoice files only when a tool is called with their path. Only make_payment_file and check_bank_file (when asked) write: new files, never over an existing one.
+import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { extname, resolve } from 'node:path';
+import { basename, extname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { checkIban, cleanIban, createPayment, csvRows, decode, makeRf, match, parseAmount, parseEpc, prettyIban, prettyRf, qrPng, randomRf, readBankFile, statementRows, validRf } from './index.mjs';
+import { checkBankFiles, checkFor, checkIban, cleanIban, createPayment, csvTable, decode, makeCsv, makeRf, match, parseAmount, parseEpc, parts, prettyIban, prettyRf, PROGRAMS, qrPng, randomRf, readBankFile, splitByAccount, statementRows, validRf } from './index.mjs';
 import { list, path, readInvoice } from './invoices.mjs';
 import { andereNaam, keur, verlies, pain001, schoon, totaal, werkdag } from './sepa.mjs';
 
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const LEGACY = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'], MODERN = '2026-07-28', VERSIONS = [MODERN, ...LEGACY];
 const INFO = { name: 'billhaven', title: 'BillHaven', version }, CAPS = { tools: {} }, KEY = 'io.modelcontextprotocol/';
-const INSTRUCTIONS = 'Euro bank payments in the SEPA area. Copy IBAN, name and amount from the bill itself and never guess an account number. These tools do not move money: the person pays in their own bank. To see which invoices were paid, use match_payments, which returns only the matches and keeps the rest of the bank statement out of the conversation. To pay many invoices at once, use make_payment_file: it reads the e-invoices itself, so no account number is retyped.';
+const INSTRUCTIONS = 'Euro bank payments in the SEPA area. Copy IBAN, name and amount from the bill itself and never guess an account number. These tools do not move money: the person pays in their own bank. To see which invoices were paid, use match_payments, which returns only the matches and keeps the rest of the bank statement out of the conversation. To pay many invoices at once, use make_payment_file: it reads the e-invoices itself, so no account number is retyped. Before a bank file goes into an accounting program, use check_bank_file: it finds missing and double bookings and returns no names.';
 
 const euro = (cent) => (cent / 100).toFixed(2);
 const text = (data, extra = []) => ({ content: [...extra, { type: 'text', text: JSON.stringify(data, null, 1) }], structuredContent: data });
 const str = (description, more = {}) => ({ type: 'string', description, ...more });
+/** What check_bank_file says about a finding. */
+const FOUND = {
+  cut: 'the file stops halfway: bookings can be missing. Download it from the bank again', unread: 'bookings with a date but no amount that can be read', twice: 'the same statement is in here twice: import it once',
+  balance: 'the bookings do not add up to the closing balance: one is missing or there is one too many', gap: 'a piece is missing: the balance jumps without a booking. Download the days in between as well', nodate: 'bookings without a date',
+  accounts: 'more than one account in this file: many programs put everything on one account', double: 'bookings that are exactly the same. That can be right, for example two equal card payments: ask the person',
+  nodesc: 'bookings without a description', chars: 'bookings with broken characters: the file was saved with the wrong character set', pending: 'rows that are not booked or were refused: left out of the totals', reversal: 'corrections by the bank that cancel an earlier booking' };
+const WHYNOT = {
+  format: 'does not take this format', erp15: 'reads MT940 from version 16. Version 15 needs the CSV', one: 'puts one file on one account: make a file per account', ccy: 'does not take a file with another currency than the euro', rabo: 'takes only CAMT.053 from Rabobank',
+  empty: 'skips bookings without a name or a description. The CSV fills those in', oldmanager: 'stopped on empty details until version 26.4.13: update it first', rows: 'takes a limited number of rows at a time: the CSV is split', long: 'advises one month or one quarter at a time' };
 const EXT = ['.xml', '.zip', '.csv', '.txt', '.sta', '.swi', '.940', '.mt940', '.053', '.c53', '.tab'];
 /** Only bank files: a tool argument may come from text the model read somewhere, so it must not open just any file. */
 function bankFile(path) {
@@ -87,16 +96,40 @@ const TOOLS = [
       try { writeFileSync(to, xml, { flag: 'wx', mode: 0o600 }); } catch (e) { throw new Error(e.code === 'EEXIST' ? 'save_as already exists. Choose another name' : `Cannot write save_as (${e.code})`); }
       return text({ file: to, format: `pain.001.001.${format}`, pay_on: day, payments: good.length, total: euro(totaal(good)), currency: 'EUR', list: good.map((r) => ({ from: r.from, name: schoon(r.name), iban: prettyIban(r.iban), amount: euro(r.cent), reference: schoon(r.ref, 140), ...(r.due && { due: r.due }), ...(andereNaam(r.seller ?? '', r.name) && { supplier: r.seller }), ...(((c) => c.length && { check: c.join('; ') })([andereNaam(r.seller ?? '', r.name) && 'the account is not in the name of this supplier', r.meer && 'this invoice names more than one account', (verlies(r.ref) || verlies(r.name)) && 'banks do not accept some letters: name or reference is shortened'].filter(Boolean))) })), left_out: out, note: 'Nothing has been paid. Show this list to the person and let them compare the account numbers with the invoices, above all for a new supplier and where the list says check. They upload the file to their online bank (batch payment or file upload) and approve it there.' });
     } },
+  { name: 'check_bank_file', title: 'Check a bank file before bookkeeping',
+    description: 'Checks bank files on this computer (CAMT.052/053/054, MT940 or CSV, also zipped) before they go into an accounting program. Do the balances add up, is a piece missing, is a booking or a whole statement in there twice, is the file cut off? With program it also says if Odoo, ERPNext, Manager, Moneybird, SnelStart, QuickBooks, Xero or Lexware takes the file, and with save_in it writes files that fit. Returns counts, totals, dates and amounts, but no names or descriptions.',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['files'], properties: { files: { type: 'array', minItems: 1, maxItems: 60, items: { type: 'string' }, description: 'Paths of the bank files. Give files of the same account together, so that missing days between them are found' },
+      program: str('Accounting program the file is for', { enum: Object.keys(PROGRAMS) }), save_in: str('Existing folder for the new files. Only together with program. Existing files are never replaced') } },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    run({ files, program, save_in: folder }) {
+      if (!Array.isArray(files) || !files.length || files.length > 60) throw new Error('Give 1 to 60 bank files'); if (program !== undefined && !Object.hasOwn(PROGRAMS, program)) throw new Error(`program must be one of: ${Object.keys(PROGRAMS).join(', ')}`); if (folder !== undefined && !program) throw new Error('save_in needs program');
+      const input = files.flatMap((f) => { const l = parts(bankFile(f)), n = basename(String(f)); if (!l.length) throw new Error(`${n}: no bank file in this zip`); return l.map((b, i) => [l.length > 1 ? `${n} #${i + 1}` : n, b]); });
+      let r; try { r = checkBankFiles(input); } catch (e) { throw e.file && e.message === 'columns' ? new Error(`${e.file}: ${SAY.columns}`) : e; }
+      const spot = (b) => ({ ...(input.length > 1 && { file: b.file }), booking: b.nr, ...(b.line && { line: b.line }), date: b.date || b.value, amount: euro(b.cent), currency: b.ccy }), some = (x) => (x === null ? null : euro(x));
+      const problems = r.findings.map((f) => ({ problem: FOUND[f.code], level: { bad: 'fix first', look: 'check', info: 'good to know' }[f.level], count: f.n, ...(f.files && { files: f.files }), ...(f.lines && { file: f.file, [f.format === 'csv' ? 'lines' : 'bookings']: f.lines.slice(0, 10) }),
+        ...(f.code === 'balance' && { statements: f.statements.slice(0, 10).map((s) => ({ account: prettyIban(s.account), from: s.from, to: s.to, opening: some(s.open), closing: some(s.close), difference: euro(s.diff) })) }), ...(f.gaps && { gaps: f.gaps.slice(0, 10).map((g) => ({ account: prettyIban(g.account), from: g.from, to: g.to, amount: euro(g.cent) })) }), ...(f.rows.length && f.code !== 'gap' && { examples: f.rows.slice(0, 5).map(spot) }) }));
+      const out = { file_format: r.versions.join(', ') || r.formats.join(', '), bookings: r.count, from: r.from, to: r.to, verdict: r.findings.some((f) => f.level === 'bad') ? 'fix first' : r.accounts.some((a) => a.balance === 'ok') ? 'balances add up' : 'no balances in this file, so a missing booking cannot be seen',
+        accounts: r.accounts.map((a) => ({ account: prettyIban(a.account), currency: a.ccy, bookings: a.count, in: euro(a.in), out: euro(a.out), opening: some(a.open), closing: some(a.close), balance: { ok: 'adds up', off: 'does not add up', none: 'not in the file' }[a.balance] })), problems };
+      if (!program) return text(out);
+      const p = PROGRAMS[program], fit = checkFor(r, program); out.program = { name: p.name, takes_this_file: fit.ok, ...(fit.reasons.length && { why: fit.reasons.map((c) => `${p.name} ${WHYNOT[c]}`) }), can_write: fit.make === 'csv' ? 'CSV in its own columns' : fit.make === 'split' ? 'one file per account' : 'nothing: use the file from the bank', rules_read_on: '2026-12-29', source: p.src };
+      if (folder === undefined) return text(out);
+      if (!fit.make) throw new Error(`There is nothing to write for ${p.name}: ${fit.ok ? 'it takes this file as it is' : fit.reasons.map((c) => WHYNOT[c]).join('; ') || 'first solve the problems in the file'}`);
+      const dir = resolve(String(folder).replace(/^~(?=\/)/, homedir())); if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new Error('save_in is not an existing folder');
+      const make = fit.make === 'csv' ? makeCsv(r, program) : input.flatMap(([, b], i) => splitByAccount(b).map((x) => ({ ...x, name: input.length > 1 ? x.name.replace(/(\.\w+)$/, `-${i + 1}$1`) : x.name }))), there = make.find((x) => existsSync(join(dir, x.name)));
+      if (!make.length) throw new Error('There is no booking to write'); if (there) throw new Error(`${there.name} already exists in that folder. Choose another folder`);
+      for (const x of make) try { writeFileSync(join(dir, x.name), x.text, { flag: 'wx', mode: 0o600 }); } catch (e) { throw new Error(`Cannot write ${x.name} (${e.code})`); }
+      return text({ ...out, written: make.map((x) => ({ file: join(dir, x.name), ...(x.rows && { rows: x.rows }) })) });
+    } },
   { name: 'read_bank_statement', title: 'Read a bank statement',
     description: 'Reads a bank file on this computer (CAMT.052/053/054, MT940 or CSV, also zipped) and returns totals and bookings with date, amount, name, IBAN, description and reference. This puts names and account numbers in the conversation; use match_payments when you only need to know who paid.',
     inputSchema: { type: 'object', additionalProperties: false, required: ['file'], properties: { file: str('Path of the bank file on this computer'), direction: str('Which bookings to return', { enum: ['all', 'in', 'out'], default: 'all' }), offset: { type: 'integer', minimum: 0, default: 0, description: 'Skip this many bookings' }, limit: { type: 'integer', minimum: 0, maximum: 500, default: 50, description: 'How many bookings to return; 0 for totals only' } } },
     run({ file, direction = 'all', offset = 0, limit = 50 }) {
       const bytes = bankFile(file), from = Math.max(0, Math.trunc(offset) || 0), many = Math.min(500, Math.max(0, Math.trunc(limit) || 0)); let s;
-      try { s = statementRows(bytes); } catch { s = { format: 'csv', accounts: [], rows: csvRows(decode(bytes)).map((r) => ({ ...r, ccy: 'EUR', status: '' })) }; }
+      try { s = statementRows(bytes); } catch { const rows = parts(bytes).flatMap((b) => csvTable(decode(b)).rows).filter((r) => r.cent).map((r) => ({ ...r, text: r.text || r.all })); s = { format: 'csv', accounts: [...new Set(rows.map((r) => r.account).filter(Boolean))], rows }; }
       const booked = s.rows.filter((r) => r.status !== 'pending'), sum = {}; for (const r of booked) { const t = (sum[r.ccy] ??= { in: 0, out: 0 }); t[r.cent > 0 ? 'in' : 'out'] += r.cent; }
       const rows = s.rows.filter((r) => direction === 'all' || (direction === 'in') === r.cent > 0);
       return text({ file_format: s.format, accounts: s.accounts, bookings: s.rows.length, totals: Object.fromEntries(Object.entries(sum).map(([c, t]) => [c, { in: euro(t.in), out: euro(t.out) }])), selected: rows.length, offset: from,
-        rows: rows.slice(from, from + many).map(({ cent, ccy, ...r }) => ({ amount: euro(cent), currency: ccy, ...Object.fromEntries(Object.entries(r).filter(([k, v]) => v && k !== 'account')) })) });
+        rows: rows.slice(from, from + many).map(({ cent, ccy, isFee, ...r }) => ({ amount: euro(cent), currency: ccy, ...(isFee && { bank_fee: true }), ...Object.fromEntries(Object.entries(r).filter(([k, v]) => v && !['account', 'all', 'nr', 'line', 'empty', 'fee'].includes(k)).map(([k, v]) => [k, k === 'balance' ? euro(v) : v])) })) });
     } },
 ];
 const LIST = TOOLS.map(({ run, ...t }) => ({ annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, ...t }));
@@ -125,7 +158,7 @@ export function handle(m) {
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.stdin.isTTY) { console.log(`billhaven ${version}: MCP server on stdio. Add it to your AI app with the command "npx -y billhaven". See https://billhaven.app/for-ai-agents/`); process.exit(0); }
+  if (process.stdin.isTTY) { console.log(`billhaven ${version}: MCP server on stdio. Add it to your AI app with the command "npx -y github:mikebillnova-create/billhaven-mcp". See https://billhaven.app/for-ai-agents/`); process.exit(0); }
   createInterface({ input: process.stdin }).on('line', (line) => {
     if (!line.trim()) return;
     let a; try { const m = JSON.parse(line); a = Array.isArray(m) ? m.map(handle).filter(Boolean) : handle(m); } catch { a = { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }; }
