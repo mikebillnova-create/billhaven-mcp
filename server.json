@@ -13,7 +13,7 @@
     {
       "registryType": "mcpb",
       "identifier": "https://github.com/mikebillnova-create/billhaven-mcp/releases/download/v1.3.1/billhaven.mcpb",
-      "fileSha256": "dafff34d41e769e5b36a4b1e432fea004b15998c0bc1d9703740a536e1f0e838",
+      "fileSha256": "401b65e304b6007c64265a53b218b934a5bc3db80a35b2cd92049b07aeb702b5",
       "transport": {
         "type": "stdio"
       }

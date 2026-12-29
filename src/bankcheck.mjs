@@ -28,7 +28,7 @@ function byBalance(list) {
     const starts = [at, ...day.map(before).filter((k) => extra.get(k) > 0), ...day.map(before)];
     for (const k of starts) while (next.get(k)?.length) {
       const stack = [[k, null]], path = []; while (stack.length) { const l = next.get(stack.at(-1)[0]); if (l?.length) { const r = l.pop(); stack.push([r.balance, r]); } else { const [, r] = stack.pop(); if (r) path.push(r); } }
-      out.push(...path.reverse()); if (extra.get(k) > 0) { extra.set(k, extra.get(k) - 1); if (!extra.get(k)) break; }
+      for (const r of path.reverse()) out.push(r); if (extra.get(k) > 0) { extra.set(k, extra.get(k) - 1); if (!extra.get(k)) break; }
     }
     at = out.at(-1).balance;
   }
@@ -87,14 +87,21 @@ export function checkBankFiles(files) {
   const off = statements.filter((s) => s.open !== null && s.close !== null && s.sum !== null && s.open + s.sum !== s.close); add('balance', 'bad', off, { statements: off.map((s) => ({ ...s, diff: s.close - s.open - s.sum })) });
   // Exactly the same booking twice. A different bank reference proves that they are two payments.
   const same = twice.length ? [] : [...groupBy(booked.filter((r) => !r.isFee && r.cent), (r) => [key(r), r.date, r.cent, r.name, r.iban, r.text, r.ref, r.bank || '', r.balance ?? ''].join('|')).values()].filter((l) => l.length > 1), when = (r) => r.date || r.value;
-  // Files that share days: the same bookings are in both. That can be one booking on one day.
-  const both = same.filter((l) => new Set(l.map((r) => r.file)).size > 1), shared = new Set(both.map((l) => `${key(l[0])}|${when(l[0])}`));
-  const jumps = [...groupBy(statements, key).values()].flatMap(chain), early = (g) => g.from && g.to && (g.to < g.from || (g.to === g.from && shared.has(`${key(g)}|${g.to}`))), over = jumps.filter(early), gaps = [...parts.flatMap((p) => p.gaps), ...jumps.filter((g) => !early(g))];
-  // Balances that follow each other prove that one equal booking in two files is two payments. Without balances it is an overlap when one of the files holds nothing else on the days they share.
-  const alone = (l) => {
-    const [a, b] = [...groupBy(booked.filter((r) => !r.isFee && key(r) === key(l[0]) && DATE.test(when(r))), (r) => r.file)].filter(([f]) => l.some((r) => r.file === f)).map(([, x]) => x.sort((p, q) => (when(p) < when(q) ? -1 : 1))); if (!a || !b || statements.every((s) => s.account !== l[0].account || s.open !== null)) return false;
-    const from = [when(a[0]), when(b[0])].sort()[1], to = [when(a.at(-1)), when(b.at(-1))].sort()[0]; return [a, b].some((x) => x.filter((r) => when(r) >= from && when(r) <= to).every((r) => l.includes(r)));
-  }; if (gaps.length) findings.push({ code: 'gap', level: 'bad', rows: gaps.flatMap((g) => g.rows), n: gaps.length, gaps });
+  // A statement that opens too low or too high overlaps the one before when a booking on those days is in both, also with other words but for exactly the difference. Otherwise something is missing.
+  const both = same.filter((l) => new Set(l.map((r) => r.file)).size > 1), days2 = groupBy(same, (l) => key(l[0])), like = new Set([...groupBy(booked, (r) => `${key(r)}|${r.cent}|${when(r)}`)].filter(([, l]) => l.length > 1).map(([k]) => k));
+  const jumps = [...groupBy(statements, key).values()].flatMap(chain), early = (g) => g.from && g.to && g.to <= g.from && ((days2.get(key(g)) || []).some((l) => when(l[0]) >= g.to && when(l[0]) <= g.from) || like.has(`${key(g)}|${-g.cent}|${g.to}`) || like.has(`${key(g)}|${-g.cent}|${g.from}`));
+  const over = jumps.filter(early), gaps = [...parts.flatMap((p) => p.gaps), ...jumps.filter((g) => !early(g)).map((g) => (g.to && g.to < g.from ? { ...g, from: g.to, to: g.from } : g))];
+  // Equal bookings in two files can also be two payments, or the same costs on two accounts. It is an overlap when they are nearly all that one of the files holds on the days they share. Balances that follow each other prove the opposite, unless the bookings cancel out.
+  const covers = ([k, groups]) => {
+    const per = groupBy(booked.filter((r) => !r.isFee && key(r) === k && DATE.test(when(r))), (r) => r.file), sound = !statements.some((s) => key(s) === k && s.open === null), pairs = new Map();
+    for (const l of groups) { const f = [...new Set(l.map((r) => r.file))]; for (let i = 1; i < f.length; i++) { const id = `${f[i - 1]}\u0000${f[i]}`; pairs.has(id) ? pairs.get(id)[2].push(...l) : pairs.set(id, [f[i - 1], f[i], [...l]]); } }
+    return [...pairs.values()].some(([a, b, l]) => {
+      const x = per.get(a), y = per.get(b); if (!x || !y || (sound && l.filter((r) => r.file === a).reduce((n, r) => n + r.cent, 0))) return false;
+      const edge = (z) => z.reduce(([p, q], r) => [when(r) < p ? when(r) : p, when(r) > q ? when(r) : q], ['9', '']), [p1, q1] = edge(x), [p2, q2] = edge(y), from = p1 > p2 ? p1 : p2, to = q1 < q2 ? q1 : q2;
+      return [[a, x], [b, y]].some(([f, z]) => l.filter((r) => r.file === f).length >= .9 * z.filter((r) => when(r) >= from && when(r) <= to).length);
+    });
+  };
+  if (gaps.length) findings.push({ code: 'gap', level: 'bad', rows: gaps.flatMap((g) => g.rows), n: gaps.length, gaps });
   const loose = statements.filter((s) => s.loose); add('column', 'look', loose);
   add('nodate', 'bad', booked.filter((r) => !DATE.test(r.date || r.value)));
   const per = groupBy(statements, (s) => s.account), wrong = new Set([...off, ...gaps, ...over, ...loose].map(key));
@@ -104,7 +111,7 @@ export function checkBankFiles(files) {
     return { account: l[0].account, ccy: l[0].ccy, count: b.filter((r) => !r.isFee).length, in: sum((r) => r.cent > 0), out: sum((r) => r.cent < 0), from: days[0] || '', to: days.at(-1) || '', open: known[0]?.open ?? null, close: known.at(-1)?.close ?? null, balance: bad ? 'off' : known.length && known.length === st.length ? 'ok' : 'none' };
   });
   if (accounts.length > 1) findings.push({ code: 'accounts', level: 'look', rows: [], n: accounts.length });
-  const lap = !twice.length && (over.length || both.length > 1 || (both.length === 1 && alone(both[0]))); if (lap) findings.push({ code: 'overlap', level: 'bad', rows: both.map((l) => l[0]), n: both.length || over.length, gaps: over });
+  const lap = !twice.length && (over.length || [...groupBy(both, (l) => key(l[0]))].some(covers)); if (lap) findings.push({ code: 'overlap', level: 'bad', rows: both.map((l) => l[0]), n: both.length || over.length, gaps: over });
   add('double', 'look', (lap ? same.filter((l) => !both.includes(l)) : same).flat());
   const named = new Set(parts.filter((p) => p.named).map((p) => p.name)), real = booked.filter((r) => named.has(r.file) && !r.isFee);
   add('nodesc', 'look', real.filter((r) => !r.text || r.empty));
@@ -125,14 +132,14 @@ export function checkFor(report, id) {
   // Rules about one account. With several accounts in the file, the others can still go in after splitting.
   const mt = report.formats.includes('mt940'), RULE = { nlbank: (a) => p.nl && mt && LAND.test(a.account) && !a.account.startsWith('NL'), ccy: (a) => a.ccy !== 'EUR' && (id === 'snelstart' || (id === 'moneybird' && mt)), rabo: (a) => id === 'snelstart' && mt && /^NL\d\dRABO/.test(a.account) };
   const not = report.accounts.filter((a) => Object.values(RULE).some((f) => f(a))); for (const [c, f] of Object.entries(RULE)) if (report.accounts.some(f)) reasons.push(c);
-  if (p.nl && mt && report.accounts.some((a) => !LAND.test(a.account))) reasons.push('nlmaybe'); // no IBAN in the file, so the country of the bank is not in there
+  if (p.nl && mt && report.accounts.some((a) => !LAND.test(a.account))) reasons.push('nlmaybe'); if (p.takes.includes('mt940') && report.versions.includes('MT942')) reasons.push('mt942'); // no IBAN in the file, so the country of the bank is not in there
   if (p.one && report.accounts.length > 1) reasons.push('one');
   if (id === 'lexware' && (has('nodesc') || report.noname)) reasons.push('empty');
   if (id === 'manager' && report.rows.some((r) => r.empty)) reasons.push('oldmanager');
   if (p.rows && report.accounts.some((a) => a.count > p.rows)) reasons.push('rows');
   if (p.days && report.from && (Date.parse(report.to) - Date.parse(report.from)) / 864e5 > p.days) reasons.push('long');
   const bad = report.findings.some((f) => f.level === 'bad'), refused = reasons.some((r) => ['format', 'only053', 'no054'].includes(r)) || not.length === report.accounts.length;
-  return { ok: !bad && reasons.length && reasons.every((r) => r === 'columns' || r === 'nlmaybe') ? null : !reasons.length && !bad, reasons, make: ['cut', 'twice', 'overlap'].some(has) ? null : csv ? 'csv' : new Set(report.accounts.map((a) => a.account)).size > 1 && !refused ? 'split' : null, not: not.map((a) => a.account) };
+  return { ok: !bad && reasons.length && reasons.every((r) => ['columns', 'nlmaybe', 'mt942'].includes(r)) ? null : !reasons.length && !bad, reasons, make: ['cut', 'twice', 'overlap'].some(has) ? null : csv ? 'csv' : new Set(report.accounts.map((a) => a.account)).size > 1 && !refused ? 'split' : null, not: not.map((a) => a.account) };
 }
 
 /** An account in a file name: only when it looks like an account number, so a name or a sentence in that column never ends up there. */

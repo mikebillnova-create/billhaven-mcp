@@ -22,7 +22,7 @@ export function parseAmount(s) {
 export const formatAmount = (cent, lang = 'en') =>
   new Intl.NumberFormat({ en: 'en-IE', nl: 'nl-NL', de: 'de-DE' }[lang] || lang, { style: 'currency', currency: 'EUR' }).format(cent / 100);
 /** Bank files write amounts with a sign: "-12,50", "12,50-", "(12.50)", "+12,50". */
-const signed = (s) => { const t = String(s ?? '').trim(); const neg = /^[-−(]|-$/.test(t); const c = parseAmount(t.replace(/^[+\-−(]+|[)\-]+$/g, '')); return c === null ? null : neg ? -c : c; };
+const signed = (s) => { const t = String(s ?? '').trim(); if (t.length > 40) return null; const neg = /^[-−(]|-$/.test(t); const c = parseAmount(t.replace(/^[+\-−(]+|[)\-]+$/g, '')); return c === null ? null : neg ? -c : c; };
 
 // ---------------------------------------------------------------- IBAN and payment reference
 export const cleanIban = (s) => String(s ?? '').replace(/[\s.-]/g, '').toUpperCase();
@@ -167,7 +167,7 @@ const OUT = /^(af|afschrijving(en)?|debet|debit|d|s|soll|dbit|out|lastschrift)$/
 /** Column numbers when this row is the heading of a bank export, else null. The rows below must have a number in the amount column. */
 function heading(rows, at) {
   const head = rows[at].map((k) => k.trim().toLowerCase()), find = (re) => head.findIndex((k) => re.test(k)), all = (re) => head.flatMap((k, i) => (re.test(k) ? [i] : []));
-  if (head.length < 2) return null;
+  if (head.length < 2 || head.length > 200) return null;
   let amount = find(/^(bedrag|amount|betrag|transactiebedrag|montant|importe|importo|umsatz(?!typ|art|anz))/);
   // Wise has a second export with a source and a target amount next to each other; PayPal calls the amount Gross.
   const wise = { from: find(/^source amount/), to: find(/^target amount/), fee: find(/^source fee amount/), fromCcy: find(/^source currency/), toCcy: find(/^target currency/) }, both = amount < 0 && wise.from >= 0 && wise.to >= 0;
@@ -215,7 +215,7 @@ export function csvTable(text) {
   // 12/28/2026 can only be American; then the whole file is.
   const slash = rows.map((r) => /^(\d{1,2})\/(\d{1,2})\/\d{4}/.exec(at(r, c.date))).filter(Boolean), us = slash.some((m) => +m[2] > 12) && !slash.some((m) => +m[1] > 12);
   // `all` is where an invoice number is looked for: dates, amounts and balances are not part of that.
-  const skip = new Set([c.amount, c.credit, c.debit, c.balance, c.fee, c.net, c.date, c.account, ...(c.skip || []), ...(c.head || []).flatMap((k, i) => (/datum|\bdate\b|buchungstag|valuta|wertstellung| on$|amount|betrag|bedrag|saldo|balance/.test(k) ? [i] : []))]);
+  const skip = new Set([c.amount, c.credit, c.debit, c.balance, c.fee, c.net, c.date, c.account, ...(c.skip || []), ...(c.head || []).flatMap((k, i) => (/datum|\bdate\b|buchungstag|valuta|wertstellung|(created|finished) on$|amount|betrag|bedrag|saldo|balance/.test(k) && !/ref|kenmerk|betreff|n[ru]m|number|omschr|descr|invoice|factuur|rechnung/.test(k) ? [i] : []))]);
   const out = [], unread = [], names = c.names || [], own = (k, re) => re.test(c.head?.[k] || '');
   rows.forEach((r, k) => {
     let cent = c.amount >= 0 ? money(cell(r, c.amount)) : null, ccy = (c.ccy || []).map((i) => cell(r, i)).find((x) => /^[A-Z]{3}$/.test(x) && x !== 'EUR') || 'EUR', fee = 0;
@@ -287,7 +287,7 @@ export function camtRows(xml) {
     const open = saldo('OPBD', 'PRCD'), close = saldo('CLBD');
     statements.push({ account, ccy: (open || close)?.ccy || first(acc, /<Ccy>([A-Z]{3})</), open: open?.cent ?? null, close: close?.cent ?? null, sum: exact ? sum : null, from: first1 || open?.date || '', to: last1 || close?.date || '', end: close?.date || last1 });
   }
-  return { rows, accounts: [...accounts], statements, unread, version: (/camt\.05[234]\.001\.\d\d/.exec(xml) || [''])[0], cut: !/<\/Document>\s*$/.test(x) || [...LEVEL, 'Ntry'].some((t) => x.lastIndexOf(`<${t}>`) > x.lastIndexOf(`</${t}>`)) };
+  return { rows, accounts: [...accounts], statements, unread, version: (/camt\.05[234]\.001\.\d\d/.exec(xml) || [`camt.05${{ S: 3, A: 2, D: 4 }[/<BkToCstmr([SAD])/.exec(x)[1]]}`])[0], cut: !/<\/Document>\s*$/.test(x) || [...LEVEL, 'Ntry'].some((t) => x.lastIndexOf(`<${t}>`) > x.lastIndexOf(`</${t}>`)) };
 }
 
 // ---------------------------------------------------------------- bank file: MT940 (SWIFT)
@@ -315,7 +315,7 @@ export function mt940Rows(text) {
       rows.push(row); if (now) { now.sum += row.cent; if (!now.from || row.date < now.from) now.from = row.date; if (row.date > now.to) now.to = row.date; }
     } else if (tag === '86' && row) { Object.assign(row, mt86(raw, row.ref)); row = null; }
   }
-  return { rows, accounts: [...accounts], statements, unread, version: 'MT940', cut: statements.length > 0 && now.close === null };
+  return { rows, accounts: [...accounts], statements, unread, version: statements.length ? 'MT940' : 'MT942', /* an interim report has no opening balance */ cut: statements.length > 0 && now.close === null };
 }
 /** The description line comes in three styles: /NAME/x/REMI/y (Dutch banks), ?20x?32y (German banks) or free text. */
 function mt86(raw, ref) {
@@ -328,7 +328,7 @@ function mt86(raw, ref) {
     return { name: tidy((f[32] || '') + (f[33] || '')), iban: ibanIn(f[31] || '') || ibanIn(text), text: tidy(sub('SVWZ') ?? text), ref: tidy(sub('EREF') || ref).replace(/^NOTPROVIDED$/i, '') };
   }
   if (/\/(NAME|REMI|IBAN|EREF|CNTP)\//.test(flat)) {
-    const sub = (k) => (new RegExp(`/${k}/(.*?)(?=/(?:TRTP|TYPE|RTYP|CNTP|NAME|REMI|IBAN|BIC|EREF|MARF|CSID|ORDP|BENM|ID|ISDT|TRCD|PURP|ADDR|SVCL|SWOC|SWOD|ULTD|ULTC|ULTB|CRDTRREFTP|CRDTRREF|OCMT|PREF|KREF)/|$)`).exec(flat) || [])[1]?.replace(/\/+$/, '') || '';
+    const sub = (k) => (new RegExp(`/${k}/(.*?)(?=/(?:TRTP|TYPE|RTYP|CNTP|NAME|REMI|IBAN|BIC|EREF|MARF|CSID|ORDP|BENM|ID|ISDT|TRCD|PURP|ADDR|SVCL|SWOC|SWOD|ULTD|ULTC|ULTB|CRDTRREFTP|CRDTRREF|OCMT|PREF|KREF)/|$)`).exec(flat) || [])[1]?.replace(/(?<!\/)\/+$/, '') || '';
     const cntp = sub('CNTP').split('/');
     return { name: tidy(sub('NAME') || cntp[2] || ''), iban: ibanIn(sub('IBAN') || cntp[0]) || ibanIn(flat), text: tidy(sub('REMI').replace(/^(USTD|STRD)\/\/|^STRD\/CUR\//, '')) || tidy(flat), ref: tidy(sub('EREF') || ref).replace(/^NOTPROVIDED$/i, '') };
   }
@@ -360,19 +360,19 @@ export function readBankFile(input) {
   const rows = csvRows(text);
   return { format: 'csv', count: rows.length, credits: rows.filter((r) => r.cent > 0) };
 }
-// 2026-12 is not found in the date 2026-12-05. A reference that is a date itself is looked for in the whole text.
-const DAY = '(?:(?:19|20)\\d\\d([-./])(?:0?[1-9]|1[0-2])\\1(?:0?[1-9]|[12]\\d|3[01])|(?:0?[1-9]|[12]\\d|3[01])([-./])(?:0?[1-9]|[12]\\d|3[01])\\2(?:19|20)\\d\\d)', DAYS = new RegExp(`(?<![A-Z0-9][-.]?)${DAY}(?![-.]?(?!T\\d\\d:)[A-Z0-9])`, 'g'), ISDAY = new RegExp(`^${DAY}$`);
+// 2026-12 is not found in the date 2026-12-05, and 12500 not in the amount 125.00. A reference with a date or an amount in it is looked for in the whole text.
+const DAY = '(?:(?:19|20)\\d\\d([-./])(?:0?[1-9]|1[0-2])\\1(?:0?[1-9]|[12]\\d|3[01])|(?:0?[1-9]|[12]\\d|3[01])([-./])(?:0?[1-9]|[12]\\d|3[01])\\2(?:(?:19|20)\\d\\d|\\d\\d))', SUM = '\\d{1,3}(?:[.,]?\\d{3})*[.,]\\d\\d', NOTNR = new RegExp(`(?<![A-Z0-9][-.,]?)(?:${DAY}|${SUM})(?![-.,]?(?!T\\d\\d:|EUR)[A-Z0-9])`, 'g'), HAS = new RegExp(`${DAY}|(?<!\\d)${SUM}(?!\\d)`);
 /**
  * Ticks off open invoices [{id, ref, cent}]. Reference and amount = 'paid'; reference with another amount = 'check'; only the same amount = 'maybe'.
  * One payment can name several invoices: those are 'paid' only when the money covers all of them exactly, otherwise 'check' with shared: true.
  */
 export function match(open, credits) {
-  const flat = (s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, ''), names = new Map(), out = [], rest = [], look = credits.map((c) => { const all = String(c.text).toUpperCase(); return { c, all, text: all.replace(DAYS, ' XX '), rfs: findRf(c.text), flat: flat(all) }; });
+  const flat = (s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, ''), names = new Map(), out = [], rest = [], look = credits.map((c) => { const all = String(c.text).toUpperCase(); return { c, all, text: all.replace(NOTNR, ' XX '), rfs: findRf(c.text), flat: flat(all) }; });
   const found = open.map((b) => {
     const rf = validRf(b.ref) ? flat(b.ref) : '', key = flat(b.ref ?? '');
     // Your own invoice number: spaces and dashes may differ, but 2026-11 is not 2026-118.
     const own = !rf && key.length >= 5 && new RegExp((/^\d/.test(key) ? '(?<!\\d)' : '') + [...key].join('[^A-Z0-9]*') + (/\d$/.test(key) ? '(?!\\d)' : ''));
-    const day = ISDAY.test(String(b.ref ?? '').trim()), hits = look.filter((l) => (rf ? l.rfs.includes(rf) || l.flat.includes(rf) : own && own.test(day ? l.all : l.text))).map((l) => l.c);
+    const raw = HAS.test(String(b.ref ?? '')), hits = look.filter((l) => (rf ? l.rfs.includes(rf) || l.flat.includes(rf) : own && own.test(raw ? l.all : l.text))).map((l) => l.c);
     for (const c of hits) names.has(c) ? names.get(c).push(b) : names.set(c, [b]); return { b, hits };
   });
   const sum = (l) => l.reduce((a, c) => a + c.cent, 0), mine = new Map(found.map((f) => [f.b, f])), done = new Set();

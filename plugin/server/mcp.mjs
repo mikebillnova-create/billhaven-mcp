@@ -2155,6 +2155,7 @@ function parseAmount(s) {
 }
 var signed = (s) => {
   const t = String(s ?? "").trim();
+  if (t.length > 40) return null;
   const neg = /^[-−(]|-$/.test(t);
   const c = parseAmount(t.replace(/^[+\-−(]+|[)\-]+$/g, ""));
   return c === null ? null : neg ? -c : c;
@@ -2269,7 +2270,7 @@ var NUMBER = /^[+\-−(]?\s?\d[\d.,' ]*[)-]?(\s?EUR|\s?€)?$/;
 var OUT = /^(af|afschrijving(en)?|debet|debit|d|s|soll|dbit|out|lastschrift)$/i;
 function heading(rows, at) {
   const head = rows[at].map((k) => k.trim().toLowerCase()), find = (re) => head.findIndex((k) => re.test(k)), all = (re) => head.flatMap((k, i2) => re.test(k) ? [i2] : []);
-  if (head.length < 2) return null;
+  if (head.length < 2 || head.length > 200) return null;
   let amount2 = find(/^(bedrag|amount|betrag|transactiebedrag|montant|importe|importo|umsatz(?!typ|art|anz))/);
   const wise = { from: find(/^source amount/), to: find(/^target amount/), fee: find(/^source fee amount/), fromCcy: find(/^source currency/), toCcy: find(/^target currency/) }, both = amount2 < 0 && wise.from >= 0 && wise.to >= 0;
   if (both) amount2 = wise.from;
@@ -2325,7 +2326,7 @@ function csvTable(text2) {
   if (!best) throw new Error("columns");
   const { c } = best, rows = parseCsv(text2, best.sep).slice(best.from), cell2 = (r, i2) => i2 >= 0 ? (r[i2] || "").trim() : "", at = (r, i2) => cell2(r, i2 ?? -1), money = (s) => /^[+-]?0+([.,]0+)?$/.test(s) ? 0 : signed(s);
   const slash = rows.map((r) => /^(\d{1,2})\/(\d{1,2})\/\d{4}/.exec(at(r, c.date))).filter(Boolean), us = slash.some((m) => +m[2] > 12) && !slash.some((m) => +m[1] > 12);
-  const skip = /* @__PURE__ */ new Set([c.amount, c.credit, c.debit, c.balance, c.fee, c.net, c.date, c.account, ...c.skip || [], ...(c.head || []).flatMap((k, i2) => /datum|\bdate\b|buchungstag|valuta|wertstellung| on$|amount|betrag|bedrag|saldo|balance/.test(k) ? [i2] : [])]);
+  const skip = /* @__PURE__ */ new Set([c.amount, c.credit, c.debit, c.balance, c.fee, c.net, c.date, c.account, ...c.skip || [], ...(c.head || []).flatMap((k, i2) => /datum|\bdate\b|buchungstag|valuta|wertstellung|(created|finished) on$|amount|betrag|bedrag|saldo|balance/.test(k) && !/ref|kenmerk|betreff|n[ru]m|number|omschr|descr|invoice|factuur|rechnung/.test(k) ? [i2] : [])]);
   const out = [], unread = [], names = c.names || [], own = (k, re) => re.test(c.head?.[k] || "");
   rows.forEach((r, k) => {
     let cent2 = c.amount >= 0 ? money(cell2(r, c.amount)) : null, ccy = (c.ccy || []).map((i2) => cell2(r, i2)).find((x2) => /^[A-Z]{3}$/.test(x2) && x2 !== "EUR") || "EUR", fee = 0;
@@ -2454,7 +2455,7 @@ function camtRows(xml) {
     const open = saldo("OPBD", "PRCD"), close = saldo("CLBD");
     statements.push({ account, ccy: (open || close)?.ccy || first(acc, /<Ccy>([A-Z]{3})</), open: open?.cent ?? null, close: close?.cent ?? null, sum: exact ? sum : null, from: first1 || open?.date || "", to: last1 || close?.date || "", end: close?.date || last1 });
   }
-  return { rows, accounts: [...accounts], statements, unread, version: (/camt\.05[234]\.001\.\d\d/.exec(xml) || [""])[0], cut: !/<\/Document>\s*$/.test(x2) || [...LEVEL, "Ntry"].some((t) => x2.lastIndexOf(`<${t}>`) > x2.lastIndexOf(`</${t}>`)) };
+  return { rows, accounts: [...accounts], statements, unread, version: (/camt\.05[234]\.001\.\d\d/.exec(xml) || [`camt.05${{ S: 3, A: 2, D: 4 }[/<BkToCstmr([SAD])/.exec(x2)[1]]}`])[0], cut: !/<\/Document>\s*$/.test(x2) || [...LEVEL, "Ntry"].some((t) => x2.lastIndexOf(`<${t}>`) > x2.lastIndexOf(`</${t}>`)) };
 }
 function mt940Rows(text2) {
   const t = String(text2).replace(/\r\n?/g, "\n");
@@ -2513,7 +2514,15 @@ function mt940Rows(text2) {
       row = null;
     }
   }
-  return { rows, accounts: [...accounts], statements, unread, version: "MT940", cut: statements.length > 0 && now.close === null };
+  return {
+    rows,
+    accounts: [...accounts],
+    statements,
+    unread,
+    version: statements.length ? "MT940" : "MT942",
+    /* an interim report has no opening balance */
+    cut: statements.length > 0 && now.close === null
+  };
 }
 function mt86(raw, ref) {
   let flat = raw.replace(/\n/g, "");
@@ -2525,7 +2534,7 @@ function mt86(raw, ref) {
     return { name: tidy((f[32] || "") + (f[33] || "")), iban: ibanIn(f[31] || "") || ibanIn(text2), text: tidy(sub("SVWZ") ?? text2), ref: tidy(sub("EREF") || ref).replace(/^NOTPROVIDED$/i, "") };
   }
   if (/\/(NAME|REMI|IBAN|EREF|CNTP)\//.test(flat)) {
-    const sub = (k) => (new RegExp(`/${k}/(.*?)(?=/(?:TRTP|TYPE|RTYP|CNTP|NAME|REMI|IBAN|BIC|EREF|MARF|CSID|ORDP|BENM|ID|ISDT|TRCD|PURP|ADDR|SVCL|SWOC|SWOD|ULTD|ULTC|ULTB|CRDTRREFTP|CRDTRREF|OCMT|PREF|KREF)/|$)`).exec(flat) || [])[1]?.replace(/\/+$/, "") || "";
+    const sub = (k) => (new RegExp(`/${k}/(.*?)(?=/(?:TRTP|TYPE|RTYP|CNTP|NAME|REMI|IBAN|BIC|EREF|MARF|CSID|ORDP|BENM|ID|ISDT|TRCD|PURP|ADDR|SVCL|SWOC|SWOD|ULTD|ULTC|ULTB|CRDTRREFTP|CRDTRREF|OCMT|PREF|KREF)/|$)`).exec(flat) || [])[1]?.replace(/(?<!\/)\/+$/, "") || "";
     const cntp = sub("CNTP").split("/");
     return { name: tidy(sub("NAME") || cntp[2] || ""), iban: ibanIn(sub("IBAN") || cntp[0]) || ibanIn(flat), text: tidy(sub("REMI").replace(/^(USTD|STRD)\/\/|^STRD\/CUR\//, "")) || tidy(flat), ref: tidy(sub("EREF") || ref).replace(/^NOTPROVIDED$/i, "") };
   }
@@ -2566,18 +2575,19 @@ function readBankFile(input) {
   const rows = csvRows(text2);
   return { format: "csv", count: rows.length, credits: rows.filter((r) => r.cent > 0) };
 }
-var DAY = "(?:(?:19|20)\\d\\d([-./])(?:0?[1-9]|1[0-2])\\1(?:0?[1-9]|[12]\\d|3[01])|(?:0?[1-9]|[12]\\d|3[01])([-./])(?:0?[1-9]|[12]\\d|3[01])\\2(?:19|20)\\d\\d)";
-var DAYS = new RegExp(`(?<![A-Z0-9][-.]?)${DAY}(?![-.]?(?!T\\d\\d:)[A-Z0-9])`, "g");
-var ISDAY = new RegExp(`^${DAY}$`);
+var DAY = "(?:(?:19|20)\\d\\d([-./])(?:0?[1-9]|1[0-2])\\1(?:0?[1-9]|[12]\\d|3[01])|(?:0?[1-9]|[12]\\d|3[01])([-./])(?:0?[1-9]|[12]\\d|3[01])\\2(?:(?:19|20)\\d\\d|\\d\\d))";
+var SUM = "\\d{1,3}(?:[.,]?\\d{3})*[.,]\\d\\d";
+var NOTNR = new RegExp(`(?<![A-Z0-9][-.,]?)(?:${DAY}|${SUM})(?![-.,]?(?!T\\d\\d:|EUR)[A-Z0-9])`, "g");
+var HAS = new RegExp(`${DAY}|(?<!\\d)${SUM}(?!\\d)`);
 function match(open, credits) {
   const flat = (s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, ""), names = /* @__PURE__ */ new Map(), out = [], rest = [], look = credits.map((c) => {
     const all = String(c.text).toUpperCase();
-    return { c, all, text: all.replace(DAYS, " XX "), rfs: findRf(c.text), flat: flat(all) };
+    return { c, all, text: all.replace(NOTNR, " XX "), rfs: findRf(c.text), flat: flat(all) };
   });
   const found = open.map((b) => {
     const rf = validRf(b.ref) ? flat(b.ref) : "", key2 = flat(b.ref ?? "");
     const own = !rf && key2.length >= 5 && new RegExp((/^\d/.test(key2) ? "(?<!\\d)" : "") + [...key2].join("[^A-Z0-9]*") + (/\d$/.test(key2) ? "(?!\\d)" : ""));
-    const day = ISDAY.test(String(b.ref ?? "").trim()), hits = look.filter((l) => rf ? l.rfs.includes(rf) || l.flat.includes(rf) : own && own.test(day ? l.all : l.text)).map((l) => l.c);
+    const raw = HAS.test(String(b.ref ?? "")), hits = look.filter((l) => rf ? l.rfs.includes(rf) || l.flat.includes(rf) : own && own.test(raw ? l.all : l.text)).map((l) => l.c);
     for (const c of hits) names.has(c) ? names.get(c).push(b) : names.set(c, [b]);
     return { b, hits };
   });
@@ -2656,7 +2666,7 @@ function byBalance(list2) {
           if (r) path2.push(r);
         }
       }
-      out.push(...path2.reverse());
+      for (const r of path2.reverse()) out.push(r);
       if (extra.get(k) > 0) {
         extra.set(k, extra.get(k) - 1);
         if (!extra.get(k)) break;
@@ -2741,13 +2751,24 @@ function checkBankFiles(files) {
   const off = statements.filter((s) => s.open !== null && s.close !== null && s.sum !== null && s.open + s.sum !== s.close);
   add("balance", "bad", off, { statements: off.map((s) => ({ ...s, diff: s.close - s.open - s.sum })) });
   const same = twice.length ? [] : [...groupBy(booked.filter((r) => !r.isFee && r.cent), (r) => [key(r), r.date, r.cent, r.name, r.iban, r.text, r.ref, r.bank || "", r.balance ?? ""].join("|")).values()].filter((l) => l.length > 1), when = (r) => r.date || r.value;
-  const both = same.filter((l) => new Set(l.map((r) => r.file)).size > 1), shared = new Set(both.map((l) => `${key(l[0])}|${when(l[0])}`));
-  const jumps = [...groupBy(statements, key).values()].flatMap(chain), early = (g) => g.from && g.to && (g.to < g.from || g.to === g.from && shared.has(`${key(g)}|${g.to}`)), over = jumps.filter(early), gaps = [...parts2.flatMap((p) => p.gaps), ...jumps.filter((g) => !early(g))];
-  const alone = (l) => {
-    const [a, b] = [...groupBy(booked.filter((r) => !r.isFee && key(r) === key(l[0]) && DATE.test(when(r))), (r) => r.file)].filter(([f]) => l.some((r) => r.file === f)).map(([, x2]) => x2.sort((p, q) => when(p) < when(q) ? -1 : 1));
-    if (!a || !b || statements.every((s) => s.account !== l[0].account || s.open !== null)) return false;
-    const from = [when(a[0]), when(b[0])].sort()[1], to = [when(a.at(-1)), when(b.at(-1))].sort()[0];
-    return [a, b].some((x2) => x2.filter((r) => when(r) >= from && when(r) <= to).every((r) => l.includes(r)));
+  const both = same.filter((l) => new Set(l.map((r) => r.file)).size > 1), days2 = groupBy(same, (l) => key(l[0])), like = new Set([...groupBy(booked, (r) => `${key(r)}|${r.cent}|${when(r)}`)].filter(([, l]) => l.length > 1).map(([k]) => k));
+  const jumps = [...groupBy(statements, key).values()].flatMap(chain), early = (g) => g.from && g.to && g.to <= g.from && ((days2.get(key(g)) || []).some((l) => when(l[0]) >= g.to && when(l[0]) <= g.from) || like.has(`${key(g)}|${-g.cent}|${g.to}`) || like.has(`${key(g)}|${-g.cent}|${g.from}`));
+  const over = jumps.filter(early), gaps = [...parts2.flatMap((p) => p.gaps), ...jumps.filter((g) => !early(g)).map((g) => g.to && g.to < g.from ? { ...g, from: g.to, to: g.from } : g)];
+  const covers = ([k, groups]) => {
+    const per2 = groupBy(booked.filter((r) => !r.isFee && key(r) === k && DATE.test(when(r))), (r) => r.file), sound = !statements.some((s) => key(s) === k && s.open === null), pairs = /* @__PURE__ */ new Map();
+    for (const l of groups) {
+      const f = [...new Set(l.map((r) => r.file))];
+      for (let i2 = 1; i2 < f.length; i2++) {
+        const id = `${f[i2 - 1]}\0${f[i2]}`;
+        pairs.has(id) ? pairs.get(id)[2].push(...l) : pairs.set(id, [f[i2 - 1], f[i2], [...l]]);
+      }
+    }
+    return [...pairs.values()].some(([a, b, l]) => {
+      const x2 = per2.get(a), y = per2.get(b);
+      if (!x2 || !y || sound && l.filter((r) => r.file === a).reduce((n, r) => n + r.cent, 0)) return false;
+      const edge = (z) => z.reduce(([p, q], r) => [when(r) < p ? when(r) : p, when(r) > q ? when(r) : q], ["9", ""]), [p1, q1] = edge(x2), [p2, q2] = edge(y), from = p1 > p2 ? p1 : p2, to = q1 < q2 ? q1 : q2;
+      return [[a, x2], [b, y]].some(([f, z]) => l.filter((r) => r.file === f).length >= 0.9 * z.filter((r) => when(r) >= from && when(r) <= to).length);
+    });
   };
   if (gaps.length) findings.push({ code: "gap", level: "bad", rows: gaps.flatMap((g) => g.rows), n: gaps.length, gaps });
   const loose = statements.filter((s) => s.loose);
@@ -2755,12 +2776,12 @@ function checkBankFiles(files) {
   add("nodate", "bad", booked.filter((r) => !DATE.test(r.date || r.value)));
   const per = groupBy(statements, (s) => s.account), wrong = new Set([...off, ...gaps, ...over, ...loose].map(key));
   const accounts = [...groupBy(rows, key).values()].map((l) => {
-    const st = (per.get(l[0].account) || []).filter((s) => (s.ccy || l[0].ccy) === l[0].ccy), b = l.filter((r) => r.status !== "pending"), days2 = b.map((r) => r.date || r.value).filter((d) => DATE.test(d)).sort(), known = st.filter((s) => s.open !== null && s.close !== null && s.sum !== null).sort((x2, y) => x2.end < y.end ? -1 : x2.end > y.end ? 1 : 0);
+    const st = (per.get(l[0].account) || []).filter((s) => (s.ccy || l[0].ccy) === l[0].ccy), b = l.filter((r) => r.status !== "pending"), days3 = b.map((r) => r.date || r.value).filter((d) => DATE.test(d)).sort(), known = st.filter((s) => s.open !== null && s.close !== null && s.sum !== null).sort((x2, y) => x2.end < y.end ? -1 : x2.end > y.end ? 1 : 0);
     const bad = wrong.has(key(l[0])), sum = (f) => b.filter(f).reduce((a, r) => a + r.cent, 0);
-    return { account: l[0].account, ccy: l[0].ccy, count: b.filter((r) => !r.isFee).length, in: sum((r) => r.cent > 0), out: sum((r) => r.cent < 0), from: days2[0] || "", to: days2.at(-1) || "", open: known[0]?.open ?? null, close: known.at(-1)?.close ?? null, balance: bad ? "off" : known.length && known.length === st.length ? "ok" : "none" };
+    return { account: l[0].account, ccy: l[0].ccy, count: b.filter((r) => !r.isFee).length, in: sum((r) => r.cent > 0), out: sum((r) => r.cent < 0), from: days3[0] || "", to: days3.at(-1) || "", open: known[0]?.open ?? null, close: known.at(-1)?.close ?? null, balance: bad ? "off" : known.length && known.length === st.length ? "ok" : "none" };
   });
   if (accounts.length > 1) findings.push({ code: "accounts", level: "look", rows: [], n: accounts.length });
-  const lap = !twice.length && (over.length || both.length > 1 || both.length === 1 && alone(both[0]));
+  const lap = !twice.length && (over.length || [...groupBy(both, (l) => key(l[0]))].some(covers));
   if (lap) findings.push({ code: "overlap", level: "bad", rows: both.map((l) => l[0]), n: both.length || over.length, gaps: over });
   add("double", "look", (lap ? same.filter((l) => !both.includes(l)) : same).flat());
   const named = new Set(parts2.filter((p) => p.named).map((p) => p.name)), real = booked.filter((r) => named.has(r.file) && !r.isFee);
@@ -2782,13 +2803,14 @@ function checkFor(report, id) {
   const not = report.accounts.filter((a) => Object.values(RULE).some((f) => f(a)));
   for (const [c, f] of Object.entries(RULE)) if (report.accounts.some(f)) reasons.push(c);
   if (p.nl && mt && report.accounts.some((a) => !LAND.test(a.account))) reasons.push("nlmaybe");
+  if (p.takes.includes("mt940") && report.versions.includes("MT942")) reasons.push("mt942");
   if (p.one && report.accounts.length > 1) reasons.push("one");
   if (id === "lexware" && (has("nodesc") || report.noname)) reasons.push("empty");
   if (id === "manager" && report.rows.some((r) => r.empty)) reasons.push("oldmanager");
   if (p.rows && report.accounts.some((a) => a.count > p.rows)) reasons.push("rows");
   if (p.days && report.from && (Date.parse(report.to) - Date.parse(report.from)) / 864e5 > p.days) reasons.push("long");
   const bad = report.findings.some((f) => f.level === "bad"), refused = reasons.some((r) => ["format", "only053", "no054"].includes(r)) || not.length === report.accounts.length;
-  return { ok: !bad && reasons.length && reasons.every((r) => r === "columns" || r === "nlmaybe") ? null : !reasons.length && !bad, reasons, make: ["cut", "twice", "overlap"].some(has) ? null : csv ? "csv" : new Set(report.accounts.map((a) => a.account)).size > 1 && !refused ? "split" : null, not: not.map((a) => a.account) };
+  return { ok: !bad && reasons.length && reasons.every((r) => ["columns", "nlmaybe", "mt942"].includes(r)) ? null : !reasons.length && !bad, reasons, make: ["cut", "twice", "overlap"].some(has) ? null : csv ? "csv" : new Set(report.accounts.map((a) => a.account)).size > 1 && !refused ? "split" : null, not: not.map((a) => a.account) };
 }
 var isAccount = (a) => {
   const s = cleanIban(a).replace(/\//g, ""), n = s.replace(/\D/g, "").length;
@@ -3186,6 +3208,7 @@ var WHYNOT = {
   columns: "takes CSV, but only with columns it knows, and this tool cannot tell if it knows these. The file from save_in has the columns it asks for",
   only053: "names only CAMT.053, and this is another kind of CAMT file: download CAMT.053 at the bank",
   no054: "names CAMT.052 and CAMT.053, and this is another kind of CAMT file: download CAMT.053 at the bank",
+  mt942: "names MT940, and this is an interim report (MT942) without an opening and closing balance: download MT940 or CAMT.053 at the bank",
   nlmaybe: "takes MT940 only from Dutch banks, and this file does not say from which country the bank is",
   nlbank: "takes MT940 only from Dutch banks: download CAMT.053 at the bank",
   empty: "skips bookings without a name or a description. The CSV fills those in",

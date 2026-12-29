@@ -40,3 +40,8 @@ test('files that unpack to a lot, and long lists, do not keep the server busy', 
   const box = path.join(dir, 'split'); fs.mkdirSync(box); call('check_bank_file', { files: [put('tags.xml', `<Document xmlns="camt.053.001.02"><BkToCstmrStmt>${'<a:Stmt>'.repeat(32000)}<Stmt></Stmt></BkToCstmrStmt></Document>`)], program: 'moneybird', save_in: box });
   assert.ok(performance.now() - t0 < 40000);
 });
+test('an invoice number with a date in it is still found, and small crafted files are quick', () => {
+  const st = (d, a, ref, amount) => call('match_payments', { file: put('r.csv', `Date,Description,Amount\n2026-12-20,${d},${a}\n`), invoices: [{ reference: ref, amount }] }).structuredContent.invoices[0].status;
+  assert.deepEqual([st('INV/2026/12/15', '50.00', 'INV/2026/12/15', '50.00'), st('RE-15.12.2026', '50.00', 'RE 15.12.2026', '50.00'), st('deposit 125.00 EUR', '125.00', '12500', '125.00')], ['paid', 'paid', 'check']);
+  const t0 = performance.now(); for (const [n, d] of [['w.csv', `Amount${',name'.repeat(8000)}\n${'1\n'.repeat(500)}`], ['d.csv', `Date,Amount\n2026-12-01,5${'-'.repeat(98000)}5\n`], ['s.sta', `:20:1\n:25:NL20INGB0001234567\n:60F:C261201EUR1,00\n:61:261201C1,00NTRFx\n:86:/NAME/x/REMI/a${'/'.repeat(98000)}b\n:62F:C261201EUR2,00\n-\n`]]) call('check_bank_file', { files: [put(n, d)] }); assert.ok(performance.now() - t0 < 8000);
+});
