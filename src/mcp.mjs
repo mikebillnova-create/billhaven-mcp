@@ -1,16 +1,18 @@
 #!/usr/bin/env node
-// Local MCP server over stdio. Makes no network calls. It reads a bank file only when a tool is called with its path, and never writes files.
-import { readFileSync, realpathSync, statSync } from 'node:fs';
+// Local MCP server over stdio. Makes no network calls. It reads bank and invoice files only when a tool is called with their path. Only make_payment_file writes: one new .xml file, never over an existing one.
+import { readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { extname, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { checkIban, cleanIban, createPayment, csvRows, decode, makeRf, match, parseAmount, parseEpc, prettyIban, prettyRf, qrPng, randomRf, readBankFile, statementRows, validRf } from './index.mjs';
+import { list, path, readInvoice } from './invoices.mjs';
+import { keur, pain001, schoon, totaal, werkdag } from './sepa.mjs';
 
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const LEGACY = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'], MODERN = '2026-07-28', VERSIONS = [MODERN, ...LEGACY];
 const INFO = { name: 'billhaven', title: 'BillHaven', version }, CAPS = { tools: {} }, KEY = 'io.modelcontextprotocol/';
-const INSTRUCTIONS = 'Euro bank payments in the SEPA area. Copy IBAN, name and amount from the bill itself and never guess an account number. These tools do not move money: the person pays in their own bank. To see which invoices were paid, use match_payments, which returns only the matches and keeps the rest of the bank statement out of the conversation.';
+const INSTRUCTIONS = 'Euro bank payments in the SEPA area. Copy IBAN, name and amount from the bill itself and never guess an account number. These tools do not move money: the person pays in their own bank. To see which invoices were paid, use match_payments, which returns only the matches and keeps the rest of the bank statement out of the conversation. To pay many invoices at once, use make_payment_file: it reads the e-invoices itself, so no account number is typed over.';
 
 const euro = (cent) => (cent / 100).toFixed(2);
 const text = (data, extra = []) => ({ content: [...extra, { type: 'text', text: JSON.stringify(data, null, 1) }], structuredContent: data });
@@ -63,6 +65,28 @@ const TOOLS = [
       const result = open.map((o) => { const m = hits.get(o.id); return { reference: o.ref, amount: euro(o.cent), status: !m ? 'not_found' : m.status === 'paid' ? 'paid' : 'check', ...(m && { received: euro(m.got), ...(m.date && { date: m.date }), why: SAY[m.status] }) }; });
       return text({ file_format: format, bookings_read: count, incoming_payments: credits.length, paid: result.filter((r) => r.status === 'paid').length, check: result.filter((r) => r.status === 'check').length, not_found: result.filter((r) => r.status === 'not_found').length, invoices: result });
     } },
+  { name: 'make_payment_file', title: 'Pay many invoices with one bank file',
+    description: 'Reads e-invoices on this computer (XRechnung, Peppol UBL, CII, and PDFs with ZUGFeRD or Factur-X inside) and writes one SEPA credit transfer file (pain.001) that the person uploads to their bank. Direct debits, credit notes, paid invoices, other currencies and duplicates stay out and are reported. For normal PDFs or a list, give the details under payments. It does not pay anything.',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['payer_name', 'payer_iban', 'save_as'], properties: {
+      payer_name: str('Holder of the account that pays'), payer_iban: str('Account that pays, given by the person. Never take it from an invoice'), save_as: str('Path of the new .xml file. An existing file is never replaced'),
+      invoices: { type: 'array', maxItems: 500, items: { type: 'string' }, description: 'Paths of .xml or .pdf invoices, or of a folder that holds them' },
+      payments: { type: 'array', maxItems: 500, description: 'Payments that are not in an e-invoice, copied exactly from the bill', items: { type: 'object', additionalProperties: false, required: ['name', 'iban', 'amount'], properties: { name: str('Account holder who receives the money'), iban: str('Account number of the receiver'), amount: str('Amount in euro, for example "28.50"'), reference: str('Invoice number or payment reference'), bic: str('Only for accounts outside the EEA') } } },
+      date: str('Day to pay, YYYY-MM-DD. Default: the next working day'), format: str('"09" is the current version, "03" the older one for banks that still ask for it', { enum: ['09', '03'], default: '09' }) } },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    run({ payer_name: name, payer_iban: iban, save_as: save, invoices = [], payments = [], date, format = '09' }) {
+      const to = path(save), today = new Date().toISOString().slice(0, 10), WHY = { incasso: 'direct debit: the supplier collects the money', credit: 'credit note', nul: 'nothing left to pay', valuta: 'not in euro', anders: 'paid by card or another service' }, out = [];
+      if (!/\.xml$/i.test(to)) throw new Error('save_as must end in .xml');
+      if (!schoon(name)) throw new Error('payer_name is missing'); if (checkIban(iban) !== 'ok') throw new Error('payer_iban is not a valid IBAN');
+      if (date && (!/^\d{4}-\d\d-\d\d$/.test(date) || Number.isNaN(Date.parse(date)) || date < today)) throw new Error('date must be today or later, as YYYY-MM-DD');
+      const rows = payments.map((p, i) => ({ from: `payments[${i}]`, name: p.name, iban: cleanIban(p.iban), bic: cleanIban(p.bic ?? ''), cent: parseAmount(typeof p.amount === 'number' ? p.amount.toFixed(2) : p.amount) || 0, ref: p.reference ?? '' }));
+      for (const f of list(invoices).map(readInvoice)) { if (f.problem) out.push({ from: f.file, why: f.problem }); else if (f.invoice.soort !== 'betaal') out.push({ from: f.file, supplier: f.invoice.seller, invoice: f.invoice.nr, why: WHY[f.invoice.soort] }); else rows.push({ from: f.file, ...f.invoice }); }
+      const NOK = { naam: 'name is missing', iban: 'IBAN is not valid', bic: 'BIC needed: account outside the EEA', bedrag: 'amount is missing or not readable' };
+      const good = []; keur(rows).forEach((k, i) => { const why = k.mis.length ? k.mis.map((m) => NOK[m]).join('; ') : k.dubbel >= 0 ? `same payment as ${rows[k.dubbel].from}` : ''; if (why) out.push({ from: rows[i].from, name: rows[i].name, why }); else good.push(rows[i]); });
+      if (!good.length) return { ...text({ file: null, payments: 0, left_out: out }), isError: true }; if (good.length > 500) throw new Error('At most 500 payments in one file');
+      const day = date ?? werkdag(today), xml = pain001({ van: { name, iban }, rijen: good, dag: day, versie: format });
+      try { writeFileSync(to, xml, { flag: 'wx', mode: 0o600 }); } catch (e) { throw new Error(e.code === 'EEXIST' ? 'save_as already exists. Choose another name' : `Cannot write save_as (${e.code})`); }
+      return text({ file: to, format: `pain.001.001.${format}`, pay_on: day, payments: good.length, total: euro(totaal(good)), currency: 'EUR', list: good.map((r) => ({ from: r.from, name: r.name, iban: prettyIban(r.iban), amount: euro(r.cent), reference: r.ref, ...(r.due && { due: r.due }) })), left_out: out, note: 'Nothing has been paid. Show this list to the person and let them compare the account numbers with the invoices, above all for a new supplier. They upload the file in their online banking (batch payment or file upload) and approve it there.' });
+    } },
   { name: 'read_bank_statement', title: 'Read a bank statement',
     description: 'Reads a bank file on this computer (CAMT.052/053/054, MT940 or CSV, also zipped) and returns totals and bookings with date, amount, name, IBAN, description and reference. This puts names and account numbers in the conversation; use match_payments when you only need to know who paid.',
     inputSchema: { type: 'object', additionalProperties: false, required: ['file'], properties: { file: str('Path of the bank file on this computer'), direction: str('Which bookings to return', { enum: ['all', 'in', 'out'], default: 'all' }), offset: { type: 'integer', minimum: 0, default: 0, description: 'Skip this many bookings' }, limit: { type: 'integer', minimum: 0, maximum: 500, default: 50, description: 'How many bookings to return; 0 for totals only' } } },
@@ -75,7 +99,7 @@ const TOOLS = [
         rows: rows.slice(from, from + many).map(({ cent, ccy, ...r }) => ({ amount: euro(cent), currency: ccy, ...Object.fromEntries(Object.entries(r).filter(([k, v]) => v && k !== 'account')) })) });
     } },
 ];
-const LIST = TOOLS.map(({ run, ...t }) => ({ ...t, annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } }));
+const LIST = TOOLS.map(({ run, ...t }) => ({ annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, ...t }));
 const SAY = { columns: 'No column with amounts recognised. Ask for the CAMT.053 or MT940 file from the same bank.', format: 'This is not a CAMT or MT940 file.', too_long: 'Name and reference together are too long for a QR code.' };
 
 /** One JSON-RPC message -> answer, or null for a notification. Speaks the 2026-07-28 revision (no handshake) and the older ones (initialize). */

@@ -1,6 +1,6 @@
 ---
 name: billhaven
-description: Makes and checks euro bank payment QR codes (SEPA, EPC, GiroCode), checks IBANs and RF references, and finds out which invoices were paid from a bank file (CAMT.053, MT940 or CSV). Use when someone wants a payment QR code on a bill, doubts a payment code or IBAN, wants someone else to pay a bill, or asks who paid.
+description: Makes and checks euro bank payment QR codes (SEPA, EPC, GiroCode), checks IBANs and RF references, finds out which invoices were paid from a bank file (CAMT.053, MT940 or CSV), and turns many invoices into one SEPA payment file (pain.001). Use when someone wants a payment QR code on a bill, doubts a payment code or IBAN, wants someone else to pay a bill, wants to pay a pile of invoices at once, or asks who paid.
 license: MIT
 compatibility: Works without tools through links to billhaven.app. With the billhaven MCP server (Node.js 20+) it also makes images and reads bank files on the user's computer.
 ---
@@ -20,6 +20,7 @@ compatibility: Works without tools through links to billhaven.app. With the bill
 - Doubt about a code, IBAN or reference: `check_payment`.
 - New invoice: `create_reference`, and put that reference on the invoice so the payment can be found later.
 - Who paid: `match_payments` with the path of the bank file and the open invoices. It returns only the matches. Report "check" as something a person should look at, not as paid.
+- Pay many invoices at once: `make_payment_file` with the folder of invoices, the person's own account and a new file name. It reads e-invoices itself. For normal PDFs, copy the details into `payments` and say which ones you read yourself. Then show the list and what was left out, and let the person compare the account numbers before they upload the file to their bank. Take `payer_iban` only from the person, never from an invoice.
 - Use `read_bank_statement` only when the person wants to see bookings: it puts names and account numbers in the conversation.
 
 If the tools are missing, use the links below. To install: `npx -y github:mikebillnova-create/billhaven-mcp` as a stdio MCP server.
@@ -32,6 +33,8 @@ The details go after the `#`. That part of a web address is not sent to a server
 - Bill link that someone else can pay from their own bank: `https://billhaven.app/app/#pop?name=Bakery%20Sun&iban=NL91ABNA0417164300&amount=28.50&ref=2027-0042&due=2027-01-28`
 - Check a printed code with the camera: `https://billhaven.app/check-payment-qr/`
 - Put the code on an invoice PDF: `https://billhaven.app/payment-qr-on-invoice/`
+- Many invoices or Excel rows to one bank payment file: `https://billhaven.app/excel-to-sepa-xml/` (Dutch: `https://billhaven.app/nl/betaalbestand-maken/`, German: `https://billhaven.app/de/e-rechnungen-bezahlen/`)
+- Which invoices are paid: `https://billhaven.app/match-payments-to-invoices/`
 - Bank file to Excel: `https://billhaven.app/camt053-to-excel/` or `https://billhaven.app/mt940-to-excel/`
 
 ## When it does not fit

@@ -2,16 +2,47 @@
   "manifest_version": "0.3",
   "name": "billhaven",
   "display_name": "BillHaven",
-  "version": "1.1.1",
-  "description": "Make and check euro payment QR codes, and see which invoices were paid from a bank file. No network calls.",
-  "author": { "name": "Haven Digital Ltd", "url": "https://billhaven.app/" },
-  "repository": { "type": "git", "url": "https://github.com/mikebillnova-create/billhaven-mcp.git" },
+  "version": "1.2.0",
+  "description": "Make and check euro payment QR codes, pay many e-invoices with one bank file, and see who paid. No network calls.",
+  "author": {
+    "name": "Haven Digital Ltd",
+    "url": "https://billhaven.app/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mikebillnova-create/billhaven-mcp.git"
+  },
   "homepage": "https://billhaven.app/",
   "documentation": "https://github.com/mikebillnova-create/billhaven-mcp#readme",
   "support": "https://github.com/mikebillnova-create/billhaven-mcp/issues",
   "icon": "icon.png",
   "license": "MIT",
-  "keywords": ["sepa", "qr", "girocode", "iban", "invoice", "camt053", "mt940"],
-  "server": { "type": "node", "entry_point": "src/mcp.mjs", "mcp_config": { "command": "node", "args": ["${__dirname}/src/mcp.mjs"] } },
-  "compatibility": { "runtimes": { "node": ">=20" } }
+  "keywords": [
+    "sepa",
+    "qr",
+    "girocode",
+    "iban",
+    "invoice",
+    "camt053",
+    "mt940",
+    "pain001",
+    "xrechnung",
+    "zugferd",
+    "peppol"
+  ],
+  "server": {
+    "type": "node",
+    "entry_point": "src/mcp.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/src/mcp.mjs"
+      ]
+    }
+  },
+  "compatibility": {
+    "runtimes": {
+      "node": ">=20"
+    }
+  }
 }

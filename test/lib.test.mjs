@@ -32,7 +32,7 @@ test('MCP, both protocol generations', () => {
   assert.equal(handle({ jsonrpc: '2.0', method: 'notifications/initialized' }), null);
   const meta = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} };
   const d = handle({ jsonrpc: '2.0', id: 'a', method: 'server/discover', params: { _meta: meta } }).result; assert.ok(d.supportedVersions.includes('2026-07-28') && d.resultType === 'complete');
-  const l = handle({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: { _meta: meta } }).result; assert.equal(l.tools.length, 5); assert.ok(l.ttlMs && l.cacheScope === 'public' && l.resultType === 'complete'); assert.ok(l.tools.every((t) => !t.run && t.annotations.readOnlyHint));
+  const l = handle({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: { _meta: meta } }).result; assert.equal(l.tools.length, 6); assert.ok(l.ttlMs && l.cacheScope === 'public' && l.resultType === 'complete'); assert.ok(l.tools.every((t) => !t.run && t.annotations.readOnlyHint === (t.name !== 'make_payment_file')));
   assert.equal(handle({ jsonrpc: '2.0', id: 3, method: 'tools/list', params: { _meta: { ...meta, 'io.modelcontextprotocol/protocolVersion': '1900-01-01' } } }).error.code, -32022);
   assert.equal(handle({ jsonrpc: '2.0', id: 4, method: 'nope' }).error.code, -32601);
 });

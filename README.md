@@ -1,6 +1,6 @@
 # billhaven
 
-Euro bank payments for code and for AI assistants. Make a payment QR code, check one before you pay, and see which invoices were paid from a bank file.
+Euro bank payments for code and for AI assistants. Make a payment QR code, check one before you pay, turn a folder of e-invoices into one bank payment file, and see which invoices were paid.
 
 - **Library** for Node.js, two small dependencies.
 - **MCP server** for Claude, Cursor, VS Code and other apps that speak the Model Context Protocol.
@@ -33,6 +33,7 @@ Then ask, for example:
 - "Make a payment QR code for this invoice."
 - "Is this IBAN typed correctly?"
 - "Here is my bank file and my list of open invoices. Who paid?"
+- "Make one payment file for my bank from all invoices in this folder."
 
 | Tool | What it does |
 | --- | --- |
@@ -41,10 +42,19 @@ Then ask, for example:
 | `create_reference` | Makes an RF reference (ISO 11649) with check digits |
 | `match_payments` | Compares open invoices with a bank file: paid, check or not found |
 | `read_bank_statement` | Returns totals and bookings from a bank file |
+| `make_payment_file` | Reads e-invoices (XRechnung, Peppol UBL, CII, ZUGFeRD and Factur-X) and writes one SEPA file (pain.001) that you upload to your bank |
 
 ### What the assistant gets to see
 
-`match_payments` returns only the invoices you asked about. The rest of the statement stays out of the conversation. `read_bank_statement` does return names and account numbers, and your AI app sends those to its model like anything else in the chat. Both tools refuse files without a bank file extension (`.xml`, `.sta`, `.940`, `.csv`, `.txt`, `.zip` and a few others) and files without bookings in them. A spreadsheet export with an amount column does look like a bank file, so only give it paths you mean. The server never writes files.
+`match_payments` returns only the invoices you asked about. The rest of the statement stays out of the conversation. `read_bank_statement` does return names and account numbers, and your AI app sends those to its model like anything else in the chat. Both tools refuse files without a bank file extension (`.xml`, `.sta`, `.940`, `.csv`, `.txt`, `.zip` and a few others) and files without bookings in them. A spreadsheet export with an amount column does look like a bank file, so only give it paths you mean.
+
+### Paying many invoices at once
+
+`make_payment_file` reads the account numbers from the e-invoices itself, so the model does not type them over. It writes one new `.xml` file and never replaces an existing one. Direct debits, credit notes, invoices that are already paid, other currencies and duplicates stay out, with the reason. A normal PDF has no invoice data inside: let the assistant read it, and compare what it filled in with the PDF.
+
+The file does not pay anything. You upload it in your online banking and approve it there. Compare the account number of a new supplier with a source you trust first: an invoice can be forged, and this tool cannot see that.
+
+No other tool writes files.
 
 ## Use it in code
 
@@ -83,6 +93,7 @@ Checked by hand against public sample files (not in this repository) in the form
 
 ## Good to know
 
+- The payment file is `pain.001.001.09`, or `.03` for banks that still ask for it. Test files with up to 500 payments passed the ISO 20022 schemas for both. Belgian structured references and RF references go into their own field.
 - The QR code follows EPC069-12, called GiroCode in Germany and Austria. Many Dutch banking apps do not read it. Send a bill link there.
 - A code without an amount is allowed by the standard, but not every banking app accepts it. Test it before you print posters.
 - "paid" needs both the reference and the exact amount. A payment with the same amount but no reference is reported as "check".

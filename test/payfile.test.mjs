@@ -1,0 +1,25 @@
+import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { deflateSync } from 'node:zlib';
+import { handle } from '../src/mcp.mjs'; import { pdfXml } from '../src/invoices.mjs';
+const NL = 'NL91ABNA0417164300', DE = 'DE89370400440532013000', BE = 'BE68539007547034', dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-pay-')), inbox = path.join(dir, 'inbox'); fs.mkdirSync(inbox);
+const call = (args) => handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'make_payment_file', arguments: { payer_name: 'Own Shop', payer_iban: NL, ...args } } }).result;
+const ubl = (nr, name, iban, amount, code = 58, ref = '') => `<Invoice xmlns:cbc="b" xmlns:cac="a"><cbc:ID>${nr}</cbc:ID><cbc:IssueDate>2026-12-20</cbc:IssueDate><cbc:DueDate>2027-01-10</cbc:DueDate><cbc:InvoiceTypeCode>380</cbc:InvoiceTypeCode><cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode><cac:AccountingSupplierParty><cac:Party><cac:PartyLegalEntity><cbc:RegistrationName>${name}</cbc:RegistrationName></cac:PartyLegalEntity></cac:Party></cac:AccountingSupplierParty><cac:PaymentMeans><cbc:PaymentMeansCode>${code}</cbc:PaymentMeansCode><cbc:PaymentID>${ref}</cbc:PaymentID><cac:PayeeFinancialAccount><cbc:ID>${iban}</cbc:ID></cac:PayeeFinancialAccount></cac:PaymentMeans><cac:LegalMonetaryTotal><cbc:TaxInclusiveAmount>${amount}</cbc:TaxInclusiveAmount><cbc:PayableAmount>${amount}</cbc:PayableAmount></cac:LegalMonetaryTotal></Invoice>`;
+const pdf = (xml) => { const z = deflateSync(Buffer.from(xml)); return Buffer.concat([Buffer.from(`%PDF-1.7\n1 0 obj\n<</Type/EmbeddedFile/Subtype/text#2Fxml/Filter/FlateDecode/Length ${z.length}>>\nstream\n`), z, Buffer.from('\nendstream\nendobj\n%%EOF')]); };
+const put = (n, d) => fs.writeFileSync(path.join(inbox, n), d);
+put('a.xml', ubl('RE-1', 'Müller GmbH', DE, '119.00')); put('b.pdf', pdf(ubl('F-7', 'Dubois', BE, '20.00', 30, '+++010/8068/17183+++'))); put('c.xml', ubl('RE-2', 'Strom AG', DE, '80.00', 59)); put('d.pdf', '%PDF-1.7\nplain'); put('e.xml', ubl('RE-1', 'Müller GmbH', DE, '119.00')); put('notes.txt', 'x');
+
+test('payment file: a folder of invoices plus a loose payment, what may not be paid stays out, nothing is overwritten', () => {
+  const to = path.join(dir, 'pay.xml'), r = call({ save_as: to, invoices: [inbox], payments: [{ name: 'Bakery Sun', iban: NL, amount: '28.50', reference: '2027-0042' }] }), s = r.structuredContent, xml = fs.readFileSync(to, 'utf8');
+  assert.deepEqual([s.payments, s.total, s.list.map((x) => x.amount)], [3, '167.50', ['28.50', '119.00', '20.00']]);
+  assert.deepEqual(s.left_out.map((x) => [x.from, x.why.split(':')[0]]), [['c.xml', 'direct debit'], ['d.pdf', 'no readable e-invoice inside this PDF'], ['e.xml', 'same payment as a.xml']]);
+  assert.match(xml, /<NbOfTxs>3<\/NbOfTxs><CtrlSum>167\.50</); assert.match(xml, /<Issr>BBA<\/Issr><\/Tp><Ref>010806817183</); assert.match(xml, /<Nm>Mueller GmbH</); assert.equal(fs.statSync(to).mode & 0o777, 0o600);
+  assert.match(call({ save_as: to, payments: [{ name: 'x', iban: NL, amount: '1' }] }).content[0].text, /already exists/); assert.equal(fs.readFileSync(to, 'utf8'), xml);
+});
+test('payment file: refuses what it cannot be sure about', () => {
+  const to = path.join(dir, 'no.xml'), one = [{ name: 'x', iban: NL, amount: '1.00' }], say = (a) => call({ save_as: to, payments: one, ...a }).content[0].text;
+  assert.match(say({ payer_iban: 'NL91ABNA0417164301' }), /payer_iban/); assert.match(say({ save_as: path.join(dir, 'no.sh') }), /\.xml/); assert.match(say({ invoices: [path.join(inbox, 'notes.txt')] }), /Not an invoice file/); assert.match(say({ date: '2020-01-01' }), /today or later/); assert.match(say({ save_as: path.join(dir, 'gone', 'a.xml') }), /Cannot write/);
+  const bad = call({ save_as: to, payments: [{ name: 'x', iban: 'NL91ABNA0417164301', amount: '1.00' }, { name: '', iban: NL, amount: 'soon' }] }); assert.ok(bad.isError); assert.deepEqual(bad.structuredContent.left_out.map((x) => x.why), ['IBAN is not valid', 'name is missing; amount is missing or not readable']); assert.ok(!fs.existsSync(to));
+  assert.equal(pdfXml(new Uint8Array(pdf('<html></html>'))).length, 0);
+});
+test('payment file: the tool list says that this one writes', () => {
+  const t = handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }).result.tools; assert.equal(t.length, 6); assert.deepEqual(t.filter((x) => !x.annotations.readOnlyHint).map((x) => x.name), ['make_payment_file']);
+});
