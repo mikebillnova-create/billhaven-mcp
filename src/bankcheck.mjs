@@ -90,22 +90,22 @@ export function checkBankFiles(files) {
   return { formats: [...new Set(parts.map((p) => p.format))], versions: [...new Set(parts.map((p) => p.version).filter(Boolean))], count: booked.filter((r) => !r.isFee).length, from: days[0] || '', to: days.at(-1) || '', accounts, rows, findings, noname: real.filter((r) => !r.name).length };
 }
 
-/** Will this program take the file? -> {ok: true | false | null (cannot tell), reasons: [code...], make: 'csv' | 'split' | null}. Nothing is made from a file that is cut off or has bookings in it twice. The codes are explained in the page and in the tool. */
+/** Will this program take the file? -> {ok: true | false | null (cannot tell), reasons: [code...], make: 'csv' | 'split' | null, not: [accounts it refuses, also in a file of their own]}. Nothing is made from a file that is cut off or has bookings in it twice. The codes are explained in the page and in the tool. */
 export function checkFor(report, id) {
   const p = PROGRAMS[id], has = (c) => report.findings.some((f) => f.code === c), reasons = [], csv = p.takes.includes('csv'), native = report.formats.every((f) => p.takes.includes(f));
   if (!native) reasons.push(id === 'erpnext' && report.formats.includes('mt940') ? 'erp15' : 'format');
   else if (report.formats.includes('csv')) reasons.push('columns');
   if (p.only053 && report.versions.some((v) => /camt\.05[24]/.test(v))) reasons.push('only053');
-  if (p.nl && report.formats.includes('mt940') && report.accounts.some((a) => /^[A-Z]{2}\d\d/.test(a.account) && !a.account.startsWith('NL'))) reasons.push('nlbank');
+  // Rules about one account. With several accounts in the file, the others can still go in after splitting.
+  const mt = report.formats.includes('mt940'), RULE = { nlbank: (a) => p.nl && mt && /^[A-Z]{2}\d\d/.test(a.account) && !a.account.startsWith('NL'), ccy: (a) => a.ccy !== 'EUR' && (id === 'snelstart' || (id === 'moneybird' && mt)), rabo: (a) => id === 'snelstart' && mt && /^NL\d\dRABO/.test(a.account) };
+  const not = report.accounts.filter((a) => Object.values(RULE).some((f) => f(a))); for (const [c, f] of Object.entries(RULE)) if (report.accounts.some(f)) reasons.push(c);
   if (p.one && report.accounts.length > 1) reasons.push('one');
-  const foreign = report.accounts.some((a) => a.ccy !== 'EUR'); if (foreign && (id === 'snelstart' || (id === 'moneybird' && report.formats.includes('mt940')))) reasons.push('ccy');
-  if (id === 'snelstart' && report.formats.includes('mt940') && report.accounts.some((a) => /^NL\d\dRABO/.test(a.account))) reasons.push('rabo');
   if (id === 'lexware' && (has('nodesc') || report.noname)) reasons.push('empty');
   if (id === 'manager' && report.rows.some((r) => r.empty)) reasons.push('oldmanager');
   if (p.rows && report.accounts.some((a) => a.count > p.rows)) reasons.push('rows');
   if (p.days && report.from && (Date.parse(report.to) - Date.parse(report.from)) / 864e5 > p.days) reasons.push('long');
-  const bad = report.findings.some((f) => f.level === 'bad'), refused = reasons.some((r) => ['format', 'only053', 'nlbank', 'ccy', 'rabo'].includes(r));
-  return { ok: !bad && reasons.length === 1 && reasons[0] === 'columns' ? null : !reasons.length && !bad, reasons, make: ['cut', 'twice', 'overlap'].some(has) ? null : csv ? 'csv' : report.accounts.length > 1 && !refused ? 'split' : null };
+  const bad = report.findings.some((f) => f.level === 'bad'), refused = reasons.some((r) => ['format', 'only053'].includes(r)) || not.length === report.accounts.length;
+  return { ok: !bad && reasons.length === 1 && reasons[0] === 'columns' ? null : !reasons.length && !bad, reasons, make: ['cut', 'twice', 'overlap'].some(has) ? null : csv ? 'csv' : report.accounts.length > 1 && !refused ? 'split' : null, not: not.map((a) => a.account) };
 }
 
 /** An account in a file name: only when it looks like an account number, so a name or a sentence in that column never ends up there. */
@@ -123,7 +123,8 @@ const LAYOUT = {
   lexware: { sep: ';', head: ['Buchungsdatum', 'Auftraggeber/Empfänger', 'Verwendungszweck', 'Betrag'], row: (r) => [eu(r.day).join('.'), r.name || 'Unbekannt', r.label, amount(r.cent).replace('.', ',')], none: 'Ohne Verwendungszweck' },
 };
 // A cell that starts with = + - @ would run as a formula when somebody opens the file in Excel. A space in front keeps it text and importers trim it.
-const cell = (v, sep) => { const s = String(v ?? '').replace(/[\r\n\t]+/g, ' ').replace(/^(?=[=+@]|-(?!\d+[.,]\d\d$))/, ' '); return s.includes(sep) || /["]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+// The same after ; and , inside a text: Excel splits there when the computer uses the other separator.
+const cell = (v, sep) => { const s = String(v ?? '').replace(/[\r\n\t]+/g, ' ').replace(/^(?=[=+@]|-(?!\d+[.,]\d\d$))|(?<=[;,])(?=[=+@-])/g, ' '); return s.includes(sep) || /["]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 /** One CSV per account and currency in the columns of that program: [{name, text, rows}]. perFile splits further; limits of the program itself always count. Not booked and 0.00 rows stay out. */
 export function makeCsv(report, id, { perFile = 0 } = {}) {
   const l = LAYOUT[id], p = PROGRAMS[id], sep = l.sep || ',', max = Math.min(perFile || Infinity, p.rows || Infinity), size = (s) => new TextEncoder().encode(s).length, files = [];
@@ -133,7 +134,7 @@ export function makeCsv(report, id, { perFile = 0 } = {}) {
       const label = uniq(r.text, r.ref) || l.none || r.name || 'No description', line = l.row({ ...r, day: r.date || r.value, label, full: [r.name, uniq(r.text, r.ref)].filter(Boolean).join(' - ') || 'No description' }).map((v) => cell(v, sep)).join(sep), n = size(line) + 2;
       if (chunks.at(-1).length >= max || (p.bytes && bytes + n > p.bytes)) { chunks.push([]); bytes = 0; } chunks.at(-1).push(line); bytes += n;
     }
-    chunks.forEach((c, i) => files.push({ name: `${id}-${[list[0].account ? inName(list[0].account) : 'bank', list[0].ccy, ...(chunks.length > 1 ? [String(i + 1).padStart(2, '0')] : [])].join('-')}.csv`, rows: c.length, text: [l.head.join(sep), ...c].join('\r\n') + '\r\n' }));
+    chunks.forEach((c, i) => files.push({ name: `${id}-${[list[0].account ? inName(list[0].account) : 'bank', list[0].ccy.replace(/[^A-Z]/g, ''), ...(chunks.length > 1 ? [String(i + 1).padStart(2, '0')] : [])].join('-')}.csv`, rows: c.length, text: [l.head.join(sep), ...c].join('\r\n') + '\r\n' }));
   }
   return unique(files);
 }
@@ -142,6 +143,7 @@ export function makeCsv(report, id, { perFile = 0 } = {}) {
 export function splitByAccount(input) {
   const text = decode(input), out = new Map(), put = (a, s) => out.set(a, (out.get(a) || '') + s);
   if (/<(?:[\w-]+:)?BkToCstmr/.test(text)) {
+    const ends = [...text.matchAll(/<(\/?)(?:[\w-]+:)?(?:Stmt|Rpt|Ntfctn)>/g)]; if (!ends.length || !ends.at(-1)[1]) return []; // cut off
     const hits = [...text.matchAll(/<((?:[\w-]+:)?(?:Stmt|Rpt|Ntfctn))>[\s\S]*?<\/\1>\s*/g)]; if (!hits.length) return [];
     const before = text.slice(0, hits[0].index).replace(/^(\ufeff?<\?xml[^>]*encoding=["'])[^"']+/i, '$1UTF-8'), after = text.slice(hits.at(-1).index + hits.at(-1)[0].length);
     for (const h of hits) put(camtRows(`<Document><BkToCstmrStmt>${h[0]}</BkToCstmrStmt></Document>`).accounts[0] || 'bank', h[0]);

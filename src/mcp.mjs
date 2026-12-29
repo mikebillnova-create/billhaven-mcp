@@ -72,8 +72,8 @@ const TOOLS = [
       if (!Array.isArray(invoices) || !invoices.length || invoices.length > 1000) throw new Error('Give 1 to 1000 invoices');
       const open = invoices.map((v, id) => { const cent = parseAmount(typeof v.amount === 'number' ? v.amount.toFixed(2) : v.amount); if (!cent) throw new Error(`Invoice ${v.reference}: amount is not readable`); return { id, ref: v.reference, cent }; });
       const { format, count, credits } = readBankFile(bankFile(file)), hits = new Map(match(open, credits).map((m) => [m.id, m]));
-      const SAY = { paid: 'reference and amount match', check: 'reference found, amount is different', maybe: 'no reference, but one payment has the same amount' };
-      const result = open.map((o) => { const m = hits.get(o.id); return { reference: o.ref, amount: euro(o.cent), status: !m ? 'not_found' : m.status === 'paid' ? 'paid' : 'check', ...(m && { received: euro(m.got), ...(m.date && { date: m.date }), why: SAY[m.status] }) }; });
+      const SAY = { paid: 'reference and amount match', check: 'reference found, amount is different', shared: 'one payment names more than one invoice and does not cover all of them: ask the customer which one it is for', maybe: 'no reference, but one payment has the same amount' };
+      const result = open.map((o) => { const m = hits.get(o.id); return { reference: o.ref, amount: euro(o.cent), status: !m ? 'not_found' : m.status === 'paid' ? 'paid' : 'check', ...(m && { received: euro(m.got), ...(m.date && { date: m.date }), why: SAY[m.shared ? 'shared' : m.status] }) }; });
       return text({ file_format: format, bookings_read: count, incoming_payments: credits.length, paid: result.filter((r) => r.status === 'paid').length, check: result.filter((r) => r.status === 'check').length, not_found: result.filter((r) => r.status === 'not_found').length, invoices: result });
     } },
   { name: 'make_payment_file', title: 'Pay many invoices with one bank file',
@@ -121,9 +121,10 @@ const TOOLS = [
       const dir = resolve(String(folder).replace(/^~(?=\/)/, homedir())); if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new Error('save_in is not an existing folder');
       const make = fit.make === 'csv' ? makeCsv(r, program) : unique(input.flatMap(([, b]) => splitByAccount(b))), there = make.find((x) => existsSync(join(dir, x.name)));
       if (!make.length) throw new Error('There is no booking to write'); if (there) throw new Error(`${there.name} already exists in that folder. Choose another folder`);
+      if (make.some((x) => basename(x.name) !== x.name)) throw new Error('A file name from this bank file is not safe to write'); // names come from the file: never outside save_in
       const saved = []; for (const x of make) try { writeFileSync(join(dir, x.name), x.text, { flag: 'wx', mode: 0o600 }); saved.push(x.name); } catch (e) { throw new Error(`Cannot write ${x.name} (${e.code})${saved.length ? `. Already written: ${saved.join(', ')}` : ''}`); }
       const out0 = r.rows.filter((x) => !x.isFee).length - make.reduce((n, x) => n + (x.rows || 0), 0) + r.rows.filter((x) => x.isFee && x.cent).length;
-      return text({ ...out, written: make.map((x) => ({ file: join(dir, x.name), ...(x.rows && { rows: x.rows }) })), ...(fit.make === 'csv' && { left_out: out0, ...(out0 > 0 && { left_out_why: 'no date, not booked yet, or an amount of 0.00' }), ...(['xero', 'quickbooks'].includes(program) && { dates: 'day/month/year: choose that in the program when it asks' }) }) });
+      return text({ ...out, written: make.map((x) => ({ file: join(dir, x.name), ...(x.rows && { rows: x.rows }), ...(fit.make === 'split' && { fits: !fit.not.includes(x.account) }) })), ...(fit.make === 'csv' && { left_out: out0, ...(out0 > 0 && { left_out_why: 'no date, not booked yet, or an amount of 0.00' }), ...(['xero', 'quickbooks'].includes(program) && { dates: 'day/month/year: choose that in the program when it asks' }) }) });
     } },
   { name: 'read_bank_statement', title: 'Read a bank statement',
     description: 'Reads a bank file on this computer (CAMT.052/053/054, MT940 or CSV, also zipped) and returns totals and bookings with date, amount, name, IBAN, description and reference. This puts names and account numbers in the conversation; use match_payments when you only need to know who paid.',

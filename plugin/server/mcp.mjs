@@ -458,7 +458,7 @@ var qrcode = function(typeNumber, errorCorrectionLevel) {
     const min = margin;
     const max2 = size - margin;
     let y, x2, r1, r2, p;
-    const blocks = {
+    const blocks2 = {
       "██": "█",
       "█ ": "▀",
       " █": "▄",
@@ -484,7 +484,7 @@ var qrcode = function(typeNumber, errorCorrectionLevel) {
         } else {
           p += "█";
         }
-        ascii += margin < 1 && y + 1 >= max2 ? blocksLastLineNoMargin[p] : blocks[p];
+        ascii += margin < 1 && y + 1 >= max2 ? blocksLastLineNoMargin[p] : blocks2[p];
       }
       ascii += "\n";
     }
@@ -2237,7 +2237,7 @@ function parseCsv(text2, sep) {
     sep = [";", ",", "	"].map((s) => [head.split(s).length, s]).sort((a, b) => b[0] - a[0])[0][1];
   }
   let line = 1;
-  const row = () => Object.defineProperty([], "line", { value: line }), rows = [row()];
+  const row = () => Object.defineProperty([], "line", { value: line, writable: true }), rows = [row()];
   let cell2 = "", q = false;
   for (let i2 = 0; i2 < t.length; i2++) {
     const c = t[i2];
@@ -2253,6 +2253,9 @@ function parseCsv(text2, sep) {
     else if (c === sep) {
       rows.at(-1).push(cell2);
       cell2 = "";
+    } else if (c === "\n" && !cell2.trim() && !rows.at(-1).length) {
+      cell2 = "";
+      rows.at(-1).line = line;
     } else if (c === "\n") {
       rows.at(-1).push(cell2.replace(/\r$/, ""));
       cell2 = "";
@@ -2331,7 +2334,8 @@ function csvTable(text2) {
     if (cent2 !== null && OUT.test(at(r, c.dir))) cent2 = -Math.abs(cent2);
     if (c.wise) {
       const inn = /^in$/i.test(at(r, c.dir));
-      ccy = cell2(r, inn ? c.wise.toCcy : c.wise.fromCcy) || "EUR";
+      const own2 = cell2(r, inn ? c.wise.toCcy : c.wise.fromCcy).toUpperCase();
+      ccy = !own2 ? "EUR" : /^[A-Z]{3}$/.test(own2) ? own2 : "XXX";
       if (inn) cent2 = money(cell2(r, c.wise.to));
       fee = inn ? 0 : -Math.abs(money(at(r, c.fee)) || 0);
     } else if (c.net >= 0 && cent2 !== null) {
@@ -2360,7 +2364,15 @@ var first = (x2, re) => {
   return m ? tidy(m[1]) : "";
 };
 var every = (x2, re) => [...x2.matchAll(re)].map((m) => tidy(m[1])).filter(Boolean);
-var part = (x2, tag) => (new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(x2) || [])[1] || "";
+var blocks = (x2, tag) => {
+  const out = [], a = `<${tag}>`, b = `</${tag}>`;
+  for (let i2 = x2.indexOf(a), j; i2 >= 0 && (j = x2.indexOf(b, i2)) >= 0; i2 = x2.indexOf(a, j)) out.push({ body: x2.slice(i2 + a.length, j), index: i2 });
+  return out;
+};
+var part = (x2, tag) => {
+  const a = x2.indexOf(`<${tag}>`), b = a < 0 ? -1 : x2.indexOf(`</${tag}>`, a);
+  return b < 0 ? "" : x2.slice(a + tag.length + 2, b);
+};
 var liner = (t) => {
   const at = [];
   for (let i2 = t.indexOf("\n"); i2 >= 0; i2 = t.indexOf("\n", i2 + 1)) at.push(i2);
@@ -2375,26 +2387,29 @@ var liner = (t) => {
   };
 };
 function camtRows(xml) {
-  const x2 = String(xml).replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, "")).replace(/<(\/?)[A-Za-z0-9_]+:/g, "<$1").replace(/\bCcy\s*=\s*["']([A-Z]{3})["']/g, 'Ccy="$1"');
+  const raw = String(xml);
+  if (!/<(?:\w+:)?BkToCstmr/.test(raw) || raw.lastIndexOf("<!--") > raw.lastIndexOf("-->")) throw new Error("camt");
+  const x2 = raw.replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, "")).replace(/<(\/?)[A-Za-z0-9_]+:/g, "<$1").replace(/\bCcy\s*=\s*["']([A-Z]{3})["']/g, 'Ccy="$1"');
   if (!/<BkToCstmr(Stmt|AcctRpt|DbtCdtNtfctn)(V\d\d)?>/.test(x2)) throw new Error("camt");
   const rows = [], accounts = /* @__PURE__ */ new Set(), statements = [], unread = [], line = liner(x2);
   let nr = 0, exact = true;
-  for (const hit of x2.matchAll(/<(Stmt|Rpt|Ntfctn)>([\s\S]*?)<\/\1>/g)) {
-    const st = hit[2], base = hit.index + hit[1].length + 2;
+  const LEVEL = ["Stmt", "Rpt", "Ntfctn"];
+  for (const { body: st, index: at, tag } of LEVEL.flatMap((tag2) => blocks(x2, tag2).map((b) => ({ ...b, tag: tag2 }))).sort((a, b) => a.index - b.index)) {
+    const base = at + tag.length + 2;
     let sum = 0, first1 = "", last1 = "";
     const acc = part(st.split("<Ntry>")[0], "Acct"), account = first(acc, /<IBAN>([^<]+)</) || first(acc, /<Othr>\s*<Id>([^<]+)</);
     if (account) accounts.add(account);
     const saldo = (...codes) => {
-      for (const code of codes) for (const [, b] of st.matchAll(/<Bal>([\s\S]*?)<\/Bal>/g)) {
+      for (const code of codes) for (const { body: b } of blocks(st, "Bal")) {
         const m = first(part(b, "Tp"), /<Cd>\s*([A-Z]{4})\s*</) === code && /<Amt Ccy="([A-Z]{3})">\s*([\d.]+)\s*</.exec(b);
         if (m) return { cent: Math.round(Number(m[2]) * 100) * (/<CdtDbtInd>\s*DBIT/.test(b) ? -1 : 1), ccy: m[1], date: first(part(b, "Dt") || b, /([\d-]{10})/) };
       }
       return null;
     };
-    for (const { 1: n, index } of st.matchAll(/<Ntry>([\s\S]*?)<\/Ntry>/g)) {
+    for (const { body: n, index } of blocks(st, "Ntry")) {
       nr++;
       const head = n.split("<NtryDtls>")[0], date = (t) => first(part(head, t), /<(?:Dt|DtTm)>\s*([\d-]{10})/);
-      const reversal = /<RvslInd>\s*(true|1)\s*</.test(head), open2 = /PDNG|INFO|FUTR/.test(part(head, "Sts")), parts2 = [...n.matchAll(/<TxDtls>([\s\S]*?)<\/TxDtls>/g)].map((m) => m[1]);
+      const reversal = /<RvslInd>\s*(true|1)\s*</.test(head), open2 = /PDNG|INFO|FUTR/.test(part(head, "Sts")), parts2 = blocks(n, "TxDtls").map((b) => b.body);
       const money = (s) => {
         const m = /<Amt Ccy="([A-Z]{3})">\s*([\d.]+)\s*</.exec(s);
         return m && { ccy: m[1], cent: Math.round(Number(m[2]) * 100) };
@@ -2415,7 +2430,7 @@ function camtRows(xml) {
       const each = parts2.map(money), split = parts2.length > 1 && each.every((b) => b && b.ccy === whole.ccy) && each.reduce((a, b) => a + b.cent, 0) === whole.cent;
       (split ? parts2 : [parts2.length === 1 ? parts2[0] : n]).forEach((d, i2) => {
         const out = /<CdtDbtInd>\s*DBIT/.test(head), b = split ? each[i2] : whole, other = part(d, out ? "Cdtr" : "Dbtr");
-        const text2 = [...every(d, /<Ustrd>([^<]*)</g), ...every(d, /<CdtrRefInf>[\s\S]*?<Ref>([^<]*)</g)];
+        const text2 = [...every(d, /<Ustrd>([^<]*)</g), ...blocks(d, "CdtrRefInf").map((b3) => first(b3.body, /<Ref>([^<]*)</)).filter(Boolean)];
         rows.push({
           nr,
           line: line(base + index),
@@ -2437,11 +2452,11 @@ function camtRows(xml) {
     const open = saldo("OPBD", "PRCD"), close = saldo("CLBD");
     statements.push({ account, ccy: (open || close)?.ccy || first(acc, /<Ccy>([A-Z]{3})</), open: open?.cent ?? null, close: close?.cent ?? null, sum: exact ? sum : null, from: first1 || open?.date || "", to: last1 || close?.date || "", end: close?.date || last1 });
   }
-  return { rows, accounts: [...accounts], statements, unread, version: (/camt\.05[234]\.001\.\d\d/.exec(xml) || [""])[0], cut: !/<\/Document>\s*$/.test(x2) };
+  return { rows, accounts: [...accounts], statements, unread, version: (/camt\.05[234]\.001\.\d\d/.exec(xml) || [""])[0], cut: !/<\/Document>\s*$/.test(x2) || [...LEVEL, "Ntry"].some((t) => x2.lastIndexOf(`<${t}>`) > x2.lastIndexOf(`</${t}>`)) };
 }
 function mt940Rows(text2) {
   const t = String(text2).replace(/\r\n?/g, "\n");
-  if (!/^:?\s*:61:/m.test(t) && !/^:6[02][FM]:/m.test(t)) throw new Error("mt940");
+  if (!/^:?[ \t]*:61:/m.test(t) && !/^:6[02][FM]:/m.test(t)) throw new Error("mt940");
   const rows = [], accounts = /* @__PURE__ */ new Set(), statements = [], unread = [], line = liner(t);
   let account = "", ccy = "EUR", row = null, nr = 0, now = null;
   const saldo = (s) => {
@@ -2550,17 +2565,35 @@ function readBankFile(input) {
   return { format: "csv", count: rows.length, credits: rows.filter((r) => r.cent > 0) };
 }
 function match(open, credits) {
-  const out = [], rest = [], used = /* @__PURE__ */ new Set(), flat = (s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, "");
-  for (const b of open) {
+  const flat = (s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, ""), names = /* @__PURE__ */ new Map(), out = [], rest = [];
+  const found = open.map((b) => {
     const rf = validRf(b.ref) ? flat(b.ref) : "", key2 = flat(b.ref ?? "");
     const own = !rf && key2.length >= 5 && new RegExp((/^\d/.test(key2) ? "(?<!\\d)" : "") + [...key2].join("[^A-Z0-9]*") + (/\d$/.test(key2) ? "(?!\\d)" : ""));
     const hits = credits.filter((c) => rf ? findRf(c.text).includes(rf) || flat(c.text).includes(rf) : own && own.test(String(c.text).toUpperCase()));
-    const sum = hits.reduce((a, c) => a + c.cent, 0);
-    if (hits.length) hits.forEach((c) => used.add(c)), out.push({ id: b.id, status: sum === b.cent ? "paid" : "check", got: sum, date: hits.at(-1).date, text: hits.at(-1).text });
-    else rest.push(b);
+    hits.forEach((c) => names.set(c, [...names.get(c) || [], b]));
+    return { b, hits };
+  });
+  const sum = (l) => l.reduce((a, c) => a + c.cent, 0), mine = new Map(found.map((f) => [f.b, f])), done = /* @__PURE__ */ new Set();
+  for (const f of found) {
+    if (!f.hits.length) {
+      rest.push(f.b);
+      continue;
+    }
+    if (done.has(f.b)) continue;
+    const group = /* @__PURE__ */ new Set([f.b]), money = /* @__PURE__ */ new Set();
+    for (const b of group) for (const c of mine.get(b).hits) {
+      money.add(c);
+      names.get(c).forEach((o) => group.add(o));
+    }
+    const all = sum([...money]) === sum([...group]);
+    for (const b of group) {
+      const { hits } = mine.get(b), alone = sum(hits.filter((c) => names.get(c).length === 1)), shared = group.size > 1, paid = shared ? all || alone === b.cent : alone === b.cent;
+      done.add(b);
+      out.push({ id: b.id, status: paid ? "paid" : "check", got: shared && paid ? b.cent : sum(hits), date: hits.at(-1).date, text: hits.at(-1).text, ...shared && !paid && { shared } });
+    }
   }
   for (const b of rest) {
-    const same = credits.filter((c) => c.cent === b.cent && !used.has(c));
+    const same = credits.filter((c) => c.cent === b.cent && !names.has(c));
     if (same.length) out.push({ id: b.id, status: "maybe", got: b.cent, date: same.length === 1 ? same[0].date : "", text: same.length === 1 ? same[0].text : "" });
   }
   const at = new Map(open.map((b, i2) => [b.id, i2]));
@@ -2699,17 +2732,16 @@ function checkFor(report, id) {
   if (!native) reasons.push(id === "erpnext" && report.formats.includes("mt940") ? "erp15" : "format");
   else if (report.formats.includes("csv")) reasons.push("columns");
   if (p.only053 && report.versions.some((v) => /camt\.05[24]/.test(v))) reasons.push("only053");
-  if (p.nl && report.formats.includes("mt940") && report.accounts.some((a) => /^[A-Z]{2}\d\d/.test(a.account) && !a.account.startsWith("NL"))) reasons.push("nlbank");
+  const mt = report.formats.includes("mt940"), RULE = { nlbank: (a) => p.nl && mt && /^[A-Z]{2}\d\d/.test(a.account) && !a.account.startsWith("NL"), ccy: (a) => a.ccy !== "EUR" && (id === "snelstart" || id === "moneybird" && mt), rabo: (a) => id === "snelstart" && mt && /^NL\d\dRABO/.test(a.account) };
+  const not = report.accounts.filter((a) => Object.values(RULE).some((f) => f(a)));
+  for (const [c, f] of Object.entries(RULE)) if (report.accounts.some(f)) reasons.push(c);
   if (p.one && report.accounts.length > 1) reasons.push("one");
-  const foreign = report.accounts.some((a) => a.ccy !== "EUR");
-  if (foreign && (id === "snelstart" || id === "moneybird" && report.formats.includes("mt940"))) reasons.push("ccy");
-  if (id === "snelstart" && report.formats.includes("mt940") && report.accounts.some((a) => /^NL\d\dRABO/.test(a.account))) reasons.push("rabo");
   if (id === "lexware" && (has("nodesc") || report.noname)) reasons.push("empty");
   if (id === "manager" && report.rows.some((r) => r.empty)) reasons.push("oldmanager");
   if (p.rows && report.accounts.some((a) => a.count > p.rows)) reasons.push("rows");
   if (p.days && report.from && (Date.parse(report.to) - Date.parse(report.from)) / 864e5 > p.days) reasons.push("long");
-  const bad = report.findings.some((f) => f.level === "bad"), refused = reasons.some((r) => ["format", "only053", "nlbank", "ccy", "rabo"].includes(r));
-  return { ok: !bad && reasons.length === 1 && reasons[0] === "columns" ? null : !reasons.length && !bad, reasons, make: ["cut", "twice", "overlap"].some(has) ? null : csv ? "csv" : report.accounts.length > 1 && !refused ? "split" : null };
+  const bad = report.findings.some((f) => f.level === "bad"), refused = reasons.some((r) => ["format", "only053"].includes(r)) || not.length === report.accounts.length;
+  return { ok: !bad && reasons.length === 1 && reasons[0] === "columns" ? null : !reasons.length && !bad, reasons, make: ["cut", "twice", "overlap"].some(has) ? null : csv ? "csv" : report.accounts.length > 1 && !refused ? "split" : null, not: not.map((a) => a.account) };
 }
 var isAccount = (a) => {
   const s = cleanIban(a);
@@ -2736,7 +2768,7 @@ var LAYOUT = {
   lexware: { sep: ";", head: ["Buchungsdatum", "Auftraggeber/Empfänger", "Verwendungszweck", "Betrag"], row: (r) => [eu(r.day).join("."), r.name || "Unbekannt", r.label, amount(r.cent).replace(".", ",")], none: "Ohne Verwendungszweck" }
 };
 var cell = (v, sep) => {
-  const s = String(v ?? "").replace(/[\r\n\t]+/g, " ").replace(/^(?=[=+@]|-(?!\d+[.,]\d\d$))/, " ");
+  const s = String(v ?? "").replace(/[\r\n\t]+/g, " ").replace(/^(?=[=+@]|-(?!\d+[.,]\d\d$))|(?<=[;,])(?=[=+@-])/g, " ");
   return s.includes(sep) || /["]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 function makeCsv(report, id, { perFile = 0 } = {}) {
@@ -2753,13 +2785,15 @@ function makeCsv(report, id, { perFile = 0 } = {}) {
       chunks.at(-1).push(line);
       bytes += n;
     }
-    chunks.forEach((c, i2) => files.push({ name: `${id}-${[list2[0].account ? inName(list2[0].account) : "bank", list2[0].ccy, ...chunks.length > 1 ? [String(i2 + 1).padStart(2, "0")] : []].join("-")}.csv`, rows: c.length, text: [l.head.join(sep), ...c].join("\r\n") + "\r\n" }));
+    chunks.forEach((c, i2) => files.push({ name: `${id}-${[list2[0].account ? inName(list2[0].account) : "bank", list2[0].ccy.replace(/[^A-Z]/g, ""), ...chunks.length > 1 ? [String(i2 + 1).padStart(2, "0")] : []].join("-")}.csv`, rows: c.length, text: [l.head.join(sep), ...c].join("\r\n") + "\r\n" }));
   }
   return unique(files);
 }
 function splitByAccount(input) {
   const text2 = decode(input), out = /* @__PURE__ */ new Map(), put = (a, s) => out.set(a, (out.get(a) || "") + s);
   if (/<(?:[\w-]+:)?BkToCstmr/.test(text2)) {
+    const ends = [...text2.matchAll(/<(\/?)(?:[\w-]+:)?(?:Stmt|Rpt|Ntfctn)>/g)];
+    if (!ends.length || !ends.at(-1)[1]) return [];
     const hits = [...text2.matchAll(/<((?:[\w-]+:)?(?:Stmt|Rpt|Ntfctn))>[\s\S]*?<\/\1>\s*/g)];
     if (!hits.length) return [];
     const before = text2.slice(0, hits[0].index).replace(/^(\ufeff?<\?xml[^>]*encoding=["'])[^"']+/i, "$1UTF-8"), after = text2.slice(hits.at(-1).index + hits.at(-1)[0].length);
@@ -2768,11 +2802,11 @@ function splitByAccount(input) {
   }
   const lines = text2.match(/[^\n]*\n|[^\n]+$/g) || [], top = lines.findIndex((r) => /^\s*:20:/.test(r));
   if (top < 0) return [];
-  const blocks = [];
+  const blocks2 = [];
   let head = lines.slice(0, top).join(""), wait = head, now = null;
   for (const r of lines.slice(top)) {
     if (/^\s*:20:/.test(r)) {
-      if (now) blocks.push(now);
+      if (now) blocks2.push(now);
       now = { own: wait, body: r, done: false };
       wait = "";
     } else if (now.done && !/^\s*:\d\d/.test(r)) wait += r;
@@ -2781,9 +2815,9 @@ function splitByAccount(input) {
       if (/^-/.test(r)) now.done = true;
     }
   }
-  blocks.push(now);
-  const shared = blocks.length > 1 && blocks.slice(1).every((b) => !b.own.trim()) ? head : "";
-  for (const b of blocks) {
+  blocks2.push(now);
+  const shared = blocks2.length > 1 && blocks2.slice(1).every((b) => !b.own.trim()) ? head : "";
+  for (const b of blocks2) {
     const a = mt940Rows(b.body + "\n").accounts[0] || "bank";
     put(a, (shared ? out.has(a) ? "" : shared : b.own) + b.body.replace(/([^\n])$/, "$1\r\n"));
   }
@@ -2862,7 +2896,7 @@ function boom(xml) {
   if ([["<!--", "-->"], ["<![CDATA[", "]]>"], ["<?", "?>"]].some(([a, b]) => x2.lastIndexOf(a) > x2.lastIndexOf(b))) throw new Error("xml");
   const top = { n: "", a: "", k: [], t: "" }, pad = [top];
   let na = 0;
-  for (const m of x2.matchAll(/<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<(\/?)([^\s/<>]+)((?:"[^"]*"|'[^']*'|[^"'<>])*?)(\/?)>/g)) {
+  for (const m of x2.matchAll(/<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<(\/?)([^\s/<>"']+)((?:\s(?:"[^"<]*"|'[^'<]*'|[^"'<>])*?)?)(\/?)>/g)) {
     const nu = pad.at(-1);
     nu.t += ent2(x2.slice(na, m.index));
     na = m.index + m[0].length;
@@ -3153,10 +3187,10 @@ var TOOLS = [
         return { id, ref: v.reference, cent: cent2 };
       });
       const { format, count, credits } = readBankFile2(bankFile(file)), hits = new Map(match(open, credits).map((m) => [m.id, m]));
-      const SAY2 = { paid: "reference and amount match", check: "reference found, amount is different", maybe: "no reference, but one payment has the same amount" };
+      const SAY2 = { paid: "reference and amount match", check: "reference found, amount is different", shared: "one payment names more than one invoice and does not cover all of them: ask the customer which one it is for", maybe: "no reference, but one payment has the same amount" };
       const result = open.map((o) => {
         const m = hits.get(o.id);
-        return { reference: o.ref, amount: euro(o.cent), status: !m ? "not_found" : m.status === "paid" ? "paid" : "check", ...m && { received: euro(m.got), ...m.date && { date: m.date }, why: SAY2[m.status] } };
+        return { reference: o.ref, amount: euro(o.cent), status: !m ? "not_found" : m.status === "paid" ? "paid" : "check", ...m && { received: euro(m.got), ...m.date && { date: m.date }, why: SAY2[m.shared ? "shared" : m.status] } };
       });
       return text({ file_format: format, bookings_read: count, incoming_payments: credits.length, paid: result.filter((r) => r.status === "paid").length, check: result.filter((r) => r.status === "check").length, not_found: result.filter((r) => r.status === "not_found").length, invoices: result });
     }
@@ -3262,6 +3296,7 @@ var TOOLS = [
       const make = fit.make === "csv" ? makeCsv(r, program) : unique(input.flatMap(([, b]) => splitByAccount(b))), there = make.find((x2) => existsSync(join2(dir, x2.name)));
       if (!make.length) throw new Error("There is no booking to write");
       if (there) throw new Error(`${there.name} already exists in that folder. Choose another folder`);
+      if (make.some((x2) => basename2(x2.name) !== x2.name)) throw new Error("A file name from this bank file is not safe to write");
       const saved = [];
       for (const x2 of make) try {
         writeFileSync(join2(dir, x2.name), x2.text, { flag: "wx", mode: 384 });
@@ -3270,7 +3305,7 @@ var TOOLS = [
         throw new Error(`Cannot write ${x2.name} (${e.code})${saved.length ? `. Already written: ${saved.join(", ")}` : ""}`);
       }
       const out0 = r.rows.filter((x2) => !x2.isFee).length - make.reduce((n, x2) => n + (x2.rows || 0), 0) + r.rows.filter((x2) => x2.isFee && x2.cent).length;
-      return text({ ...out, written: make.map((x2) => ({ file: join2(dir, x2.name), ...x2.rows && { rows: x2.rows } })), ...fit.make === "csv" && { left_out: out0, ...out0 > 0 && { left_out_why: "no date, not booked yet, or an amount of 0.00" }, ...["xero", "quickbooks"].includes(program) && { dates: "day/month/year: choose that in the program when it asks" } } });
+      return text({ ...out, written: make.map((x2) => ({ file: join2(dir, x2.name), ...x2.rows && { rows: x2.rows }, ...fit.make === "split" && { fits: !fit.not.includes(x2.account) } })), ...fit.make === "csv" && { left_out: out0, ...out0 > 0 && { left_out_why: "no date, not booked yet, or an amount of 0.00" }, ...["xero", "quickbooks"].includes(program) && { dates: "day/month/year: choose that in the program when it asks" } } });
     }
   },
   {

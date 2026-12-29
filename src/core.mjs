@@ -149,12 +149,13 @@ export function parseCsv(text, sep) {
   const t = String(text).replace(/^\ufeff/, '');
   if (!sep) { const head = t.split(/\r?\n/, 1)[0]; sep = [';', ',', '\t'].map((s) => [head.split(s).length, s]).sort((a, b) => b[0] - a[0])[0][1]; }
   // Each row remembers its line in the file (not enumerable, so rows stay plain arrays).
-  let line = 1; const row = () => Object.defineProperty([], 'line', { value: line }), rows = [row()]; let cell = '', q = false;
+  let line = 1; const row = () => Object.defineProperty([], 'line', { value: line, writable: true }), rows = [row()]; let cell = '', q = false;
   for (let i = 0; i < t.length; i++) {
     const c = t[i]; if (c === '\n') line++;
     if (q) { if (c === '"') { if (t[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
     else if (c === '"' && !cell) q = true;
     else if (c === sep) { rows.at(-1).push(cell); cell = ''; }
+    else if (c === '\n' && !cell.trim() && !rows.at(-1).length) { cell = ''; rows.at(-1).line = line; } // an empty line
     else if (c === '\n') { rows.at(-1).push(cell.replace(/\r$/, '')); cell = ''; rows.push(row()); }
     else cell += c;
   }
@@ -217,7 +218,7 @@ export function csvTable(text) {
     let cent = c.amount >= 0 ? money(cell(r, c.amount)) : null, ccy = (c.ccy || []).map((i) => cell(r, i)).find((x) => /^[A-Z]{3}$/.test(x) && x !== 'EUR') || 'EUR', fee = 0;
     if (c.amount < 0) { const plus = signed(cell(r, c.credit)), min = signed(cell(r, c.debit)); cent = plus ? Math.abs(plus) : min ? -Math.abs(min) : [c.credit, c.debit].some((i) => money(cell(r, i)) === 0) ? 0 : null; }
     if (cent !== null && OUT.test(at(r, c.dir))) cent = -Math.abs(cent);
-    if (c.wise) { const inn = /^in$/i.test(at(r, c.dir)); ccy = cell(r, inn ? c.wise.toCcy : c.wise.fromCcy) || 'EUR'; if (inn) cent = money(cell(r, c.wise.to)); fee = inn ? 0 : -Math.abs(money(at(r, c.fee)) || 0); }
+    if (c.wise) { const inn = /^in$/i.test(at(r, c.dir)); const own = cell(r, inn ? c.wise.toCcy : c.wise.fromCcy).toUpperCase(); ccy = !own ? 'EUR' : /^[A-Z]{3}$/.test(own) ? own : 'XXX'; if (inn) cent = money(cell(r, c.wise.to)); fee = inn ? 0 : -Math.abs(money(at(r, c.fee)) || 0); }
     else if (c.net >= 0 && cent !== null) { const n = money(cell(r, c.net)); fee = n === null ? 0 : n - cent; }
     else if (at(r, c.fee)) fee = -(money(at(r, c.fee)) || 0);
     const date = bankDate(us ? at(r, c.date).replace(/^(\d{1,2})\/(\d{1,2})\//, '$2/$1/') : at(r, c.date));
@@ -242,7 +243,9 @@ const ent = (s) => s.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint
 const tidy = (s) => ent(s).replace(/\s+/g, ' ').trim();
 const first = (x, re) => { const m = re.exec(x); return m ? tidy(m[1]) : ''; };
 const every = (x, re) => [...x.matchAll(re)].map((m) => tidy(m[1])).filter(Boolean);
-const part = (x, tag) => (new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(x) || [])[1] || '';
+// Plain searching on purpose: a pattern that looks for a missing closing tag starts again at every opening tag, and a file made for that keeps the reader busy for hours.
+const blocks = (x, tag) => { const out = [], a = `<${tag}>`, b = `</${tag}>`; for (let i = x.indexOf(a), j; i >= 0 && (j = x.indexOf(b, i)) >= 0; i = x.indexOf(a, j)) out.push({ body: x.slice(i + a.length, j), index: i }); return out; };
+const part = (x, tag) => { const a = x.indexOf(`<${tag}>`), b = a < 0 ? -1 : x.indexOf(`</${tag}>`, a); return b < 0 ? '' : x.slice(a + tag.length + 2, b); };
 /** Line number of a position, for files where a person has to find the booking back. */
 const liner = (t) => { const at = []; for (let i = t.indexOf('\n'); i >= 0; i = t.indexOf('\n', i + 1)) at.push(i); return (pos) => { let a = 0, b = at.length; while (a < b) { const m = (a + b) >> 1; if (at[m] < pos) a = m + 1; else b = m; } return a + 1; }; };
 /**
@@ -250,18 +253,20 @@ const liner = (t) => { const at = []; for (let i = t.indexOf('\n'); i >= 0; i = 
  * statements: [{account, ccy, open, close, sum, from, to}] with the balances the bank wrote in the file (null when it did not). Throws 'camt' for other files.
  */
 export function camtRows(xml) {
-  const x = String(xml).replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, '')).replace(/<(\/?)[A-Za-z0-9_]+:/g, '<$1').replace(/\bCcy\s*=\s*["']([A-Z]{3})["']/g, 'Ccy="$1"');
+  const raw = String(xml); if (!/<(?:\w+:)?BkToCstmr/.test(raw) || raw.lastIndexOf('<!--') > raw.lastIndexOf('-->')) throw new Error('camt');
+  const x = raw.replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, '')).replace(/<(\/?)[A-Za-z0-9_]+:/g, '<$1').replace(/\bCcy\s*=\s*["']([A-Z]{3})["']/g, 'Ccy="$1"');
   if (!/<BkToCstmr(Stmt|AcctRpt|DbtCdtNtfctn)(V\d\d)?>/.test(x)) throw new Error('camt');
   const rows = [], accounts = new Set(), statements = [], unread = [], line = liner(x); let nr = 0, exact = true;
-  for (const hit of x.matchAll(/<(Stmt|Rpt|Ntfctn)>([\s\S]*?)<\/\1>/g)) {
-    const st = hit[2], base = hit.index + hit[1].length + 2; let sum = 0, first1 = '', last1 = '';
+  const LEVEL = ['Stmt', 'Rpt', 'Ntfctn'];
+  for (const { body: st, index: at, tag } of LEVEL.flatMap((tag) => blocks(x, tag).map((b) => ({ ...b, tag }))).sort((a, b) => a.index - b.index)) {
+    const base = at + tag.length + 2; let sum = 0, first1 = '', last1 = '';
     const acc = part(st.split('<Ntry>')[0], 'Acct'), account = first(acc, /<IBAN>([^<]+)</) || first(acc, /<Othr>\s*<Id>([^<]+)</);
     if (account) accounts.add(account);
-    const saldo = (...codes) => { for (const code of codes) for (const [, b] of st.matchAll(/<Bal>([\s\S]*?)<\/Bal>/g)) { const m = first(part(b, 'Tp'), /<Cd>\s*([A-Z]{4})\s*</) === code && /<Amt Ccy="([A-Z]{3})">\s*([\d.]+)\s*</.exec(b); if (m) return { cent: Math.round(Number(m[2]) * 100) * (/<CdtDbtInd>\s*DBIT/.test(b) ? -1 : 1), ccy: m[1], date: first(part(b, 'Dt') || b, /([\d-]{10})/) }; } return null; };
-    for (const { 1: n, index } of st.matchAll(/<Ntry>([\s\S]*?)<\/Ntry>/g)) {
+    const saldo = (...codes) => { for (const code of codes) for (const { body: b } of blocks(st, 'Bal')) { const m = first(part(b, 'Tp'), /<Cd>\s*([A-Z]{4})\s*</) === code && /<Amt Ccy="([A-Z]{3})">\s*([\d.]+)\s*</.exec(b); if (m) return { cent: Math.round(Number(m[2]) * 100) * (/<CdtDbtInd>\s*DBIT/.test(b) ? -1 : 1), ccy: m[1], date: first(part(b, 'Dt') || b, /([\d-]{10})/) }; } return null; };
+    for (const { body: n, index } of blocks(st, 'Ntry')) {
       nr++;
       const head = n.split('<NtryDtls>')[0], date = (t) => first(part(head, t), /<(?:Dt|DtTm)>\s*([\d-]{10})/);
-      const reversal = /<RvslInd>\s*(true|1)\s*</.test(head), open = /PDNG|INFO|FUTR/.test(part(head, 'Sts')), parts = [...n.matchAll(/<TxDtls>([\s\S]*?)<\/TxDtls>/g)].map((m) => m[1]);
+      const reversal = /<RvslInd>\s*(true|1)\s*</.test(head), open = /PDNG|INFO|FUTR/.test(part(head, 'Sts')), parts = blocks(n, 'TxDtls').map((b) => b.body);
       const money = (s) => { const m = /<Amt Ccy="([A-Z]{3})">\s*([\d.]+)\s*</.exec(s); return m && { ccy: m[1], cent: Math.round(Number(m[2]) * 100) }; };
       const whole = money(head); if (!whole) { unread.push(line(base + index)); continue; }
       if (/<Amt Ccy="[A-Z]{3}">\s*\d+\.\d\d\d*[1-9]/.test(head)) exact = false;
@@ -271,7 +276,7 @@ export function camtRows(xml) {
       const each = parts.map(money), split = parts.length > 1 && each.every((b) => b && b.ccy === whole.ccy) && each.reduce((a, b) => a + b.cent, 0) === whole.cent;
       (split ? parts : [parts.length === 1 ? parts[0] : n]).forEach((d, i) => {
         const out = /<CdtDbtInd>\s*DBIT/.test(head), b = split ? each[i] : whole, other = part(d, out ? 'Cdtr' : 'Dbtr');
-        const text = [...every(d, /<Ustrd>([^<]*)</g), ...every(d, /<CdtrRefInf>[\s\S]*?<Ref>([^<]*)</g)];
+        const text = [...every(d, /<Ustrd>([^<]*)</g), ...blocks(d, 'CdtrRefInf').map((b) => first(b.body, /<Ref>([^<]*)</)).filter(Boolean)];
         rows.push({ nr, line: line(base + index), bank: bank && bank + (split ? '#' + i : ''), empty, date: date('BookgDt'), value: date('ValDt'), cent: out ? -b.cent : b.cent, ccy: b.ccy, name: first(other, /<Nm>([^<]+)</), iban: first(part(d, out ? 'CdtrAcct' : 'DbtrAcct'), /<IBAN>([^<]+)</),
           text: text.join(' ') || first(n, /<AddtlNtryInf>([^<]*)</), ref: every(d, /<EndToEndId>([^<]*)</g).filter((r) => r !== 'NOTPROVIDED').join(' '), account, status: reversal ? 'reversal' : open ? 'pending' : '' });
       });
@@ -279,14 +284,14 @@ export function camtRows(xml) {
     const open = saldo('OPBD', 'PRCD'), close = saldo('CLBD');
     statements.push({ account, ccy: (open || close)?.ccy || first(acc, /<Ccy>([A-Z]{3})</), open: open?.cent ?? null, close: close?.cent ?? null, sum: exact ? sum : null, from: first1 || open?.date || '', to: last1 || close?.date || '', end: close?.date || last1 });
   }
-  return { rows, accounts: [...accounts], statements, unread, version: (/camt\.05[234]\.001\.\d\d/.exec(xml) || [''])[0], cut: !/<\/Document>\s*$/.test(x) };
+  return { rows, accounts: [...accounts], statements, unread, version: (/camt\.05[234]\.001\.\d\d/.exec(xml) || [''])[0], cut: !/<\/Document>\s*$/.test(x) || [...LEVEL, 'Ntry'].some((t) => x.lastIndexOf(`<${t}>`) > x.lastIndexOf(`</${t}>`)) };
 }
 
 // ---------------------------------------------------------------- bank file: MT940 (SWIFT)
 /** Same result as camtRows. Reads :25: account, :60F: currency, :61: bookings and :86: descriptions. Throws 'mt940' for other files. */
 export function mt940Rows(text) {
   const t = String(text).replace(/\r\n?/g, '\n');
-  if (!/^:?\s*:61:/m.test(t) && !/^:6[02][FM]:/m.test(t)) throw new Error('mt940');
+  if (!/^:?[ \t]*:61:/m.test(t) && !/^:6[02][FM]:/m.test(t)) throw new Error('mt940');
   const rows = [], accounts = new Set(), statements = [], unread = [], line = liner(t); let account = '', ccy = 'EUR', row = null, nr = 0, now = null;
   const saldo = (s) => { const m = /^([CD])(\d{2})(\d{2})(\d{2})([A-Z]{3})(\d+)(?:,(\d*))?/.exec(s.trim()); return m && { cent: (+m[6] * 100 + +((m[7] || '') + '00').slice(0, 2)) * (m[1] === 'D' ? -1 : 1), ccy: m[5], date: `20${m[2]}-${m[3]}-${m[4]}` }; };
   for (const { 1: tag, 2: raw, index } of t.matchAll(/^:(\d{2}[A-Z]?):([\s\S]*?)(?=\n:\d{2}[A-Z]?:|\n-\}?|(?![\s\S]))/gm)) {
@@ -352,19 +357,31 @@ export function readBankFile(input) {
   const rows = csvRows(text);
   return { format: 'csv', count: rows.length, credits: rows.filter((r) => r.cent > 0) };
 }
-/** Ticks off open invoices [{id, ref, cent}]. Reference and amount = 'paid'; reference with another amount = 'check'; only the same amount = 'maybe'. */
+/**
+ * Ticks off open invoices [{id, ref, cent}]. Reference and amount = 'paid'; reference with another amount = 'check'; only the same amount = 'maybe'.
+ * One payment can name several invoices: those are 'paid' only when the money covers all of them exactly, otherwise 'check' with shared: true.
+ */
 export function match(open, credits) {
-  const out = [], rest = [], used = new Set(), flat = (s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, '');
-  for (const b of open) {
+  const flat = (s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, ''), names = new Map(), out = [], rest = [];
+  const found = open.map((b) => {
     const rf = validRf(b.ref) ? flat(b.ref) : '', key = flat(b.ref ?? '');
     // Your own invoice number: spaces and dashes may differ, but 2026-11 is not 2026-118.
     const own = !rf && key.length >= 5 && new RegExp((/^\d/.test(key) ? '(?<!\\d)' : '') + [...key].join('[^A-Z0-9]*') + (/\d$/.test(key) ? '(?!\\d)' : ''));
     const hits = credits.filter((c) => (rf ? findRf(c.text).includes(rf) || flat(c.text).includes(rf) : own && own.test(String(c.text).toUpperCase())));
-    const sum = hits.reduce((a, c) => a + c.cent, 0);
-    if (hits.length) hits.forEach((c) => used.add(c)), out.push({ id: b.id, status: sum === b.cent ? 'paid' : 'check', got: sum, date: hits.at(-1).date, text: hits.at(-1).text });
-    else rest.push(b);
+    hits.forEach((c) => names.set(c, [...(names.get(c) || []), b])); return { b, hits };
+  });
+  const sum = (l) => l.reduce((a, c) => a + c.cent, 0), mine = new Map(found.map((f) => [f.b, f])), done = new Set();
+  for (const f of found) {
+    if (!f.hits.length) { rest.push(f.b); continue; } if (done.has(f.b)) continue;
+    // Everything that hangs together through payments that name more than one invoice.
+    const group = new Set([f.b]), money = new Set(); for (const b of group) for (const c of mine.get(b).hits) { money.add(c); names.get(c).forEach((o) => group.add(o)); }
+    const all = sum([...money]) === sum([...group]);
+    for (const b of group) {
+      const { hits } = mine.get(b), alone = sum(hits.filter((c) => names.get(c).length === 1)), shared = group.size > 1, paid = shared ? all || alone === b.cent : alone === b.cent; done.add(b);
+      out.push({ id: b.id, status: paid ? 'paid' : 'check', got: shared && paid ? b.cent : sum(hits), date: hits.at(-1).date, text: hits.at(-1).text, ...(shared && !paid && { shared }) });
+    }
   }
   // Only the amount is the same: a hint, and never with a payment that already belongs to another invoice.
-  for (const b of rest) { const same = credits.filter((c) => c.cent === b.cent && !used.has(c)); if (same.length) out.push({ id: b.id, status: 'maybe', got: b.cent, date: same.length === 1 ? same[0].date : '', text: same.length === 1 ? same[0].text : '' }); }
+  for (const b of rest) { const same = credits.filter((c) => c.cent === b.cent && !names.has(c)); if (same.length) out.push({ id: b.id, status: 'maybe', got: b.cent, date: same.length === 1 ? same[0].date : '', text: same.length === 1 ? same[0].text : '' }); }
   const at = new Map(open.map((b, i) => [b.id, i])); return out.sort((x, y) => at.get(x.id) - at.get(y.id));
 }

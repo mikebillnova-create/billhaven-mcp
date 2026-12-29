@@ -32,7 +32,7 @@ export function boom(xml) {
   // Een opening zonder sluiting laat het zoeken hieronder bij elke '<' tot het eind lopen: 50 KB rommel kostte zo seconden.
   if ([['<!--', '-->'], ['<![CDATA[', ']]>'], ['<?', '?>']].some(([a, b]) => x.lastIndexOf(a) > x.lastIndexOf(b))) throw new Error('xml');
   const top = { n: '', a: '', k: [], t: '' }, pad = [top]; let na = 0;
-  for (const m of x.matchAll(/<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<(\/?)([^\s/<>]+)((?:"[^"]*"|'[^']*'|[^"'<>])*?)(\/?)>/g)) {
+  for (const m of x.matchAll(/<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<(\/?)([^\s/<>"']+)((?:\s(?:"[^"<]*"|'[^'<]*'|[^"'<>])*?)?)(\/?)>/g)) {
     const nu = pad.at(-1); nu.t += ent(x.slice(na, m.index)); na = m.index + m[0].length;
     if (m[1] !== undefined) nu.t += m[1];
     else if (m[3]) {
