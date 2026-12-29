@@ -102,13 +102,30 @@ export function readText(text) {
   }
   const lines = t.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
   const amounts = (r) => [...r.matchAll(/(?<![\d.,:/-])\d{1,3}(?:[., ]\d{3})*[.,]\d{2}(?![\d.,-]|\s?%)/g)].map((m) => parseAmount(m[0])).filter(Boolean);
-  const total = lines.filter((r) => /te betalen|totaal|to pay|amount due|balance due|total|zahlbetrag|gesamt|rechnungsbetrag|zu zahlen/i.test(r) && !/subtot|excl|netto|zwischen/i.test(r)).flatMap(amounts);
+  const total = lines.filter((r) => /te betalen|te voldoen|totaal|to pay|amount due|balance due|total|zahlbetrag|gesamt|rechnungsbetrag|zu zahlen/i.test(r) && !/subtot|excl|netto|zwischen/i.test(r)).flatMap(amounts);
   const all = lines.flatMap(amounts);
   out.cent = total.length ? Math.max(...total) : new Set(all).size === 1 ? all[0] : null;
-  const field = (re) => { for (const r of lines) { const m = re.exec(r); if (m && m[1].trim()) return m[1].trim(); } return ''; };
-  out.name = clip(field(/^(?:t\.?n\.?v\.?|ten name van|naam(?: ontvanger| begunstigde)?|begunstigde|account (?:holder|name)|beneficiary|payee|empfänger|kontoinhaber|zahlungsempfänger)\s*[:.]?\s+(.+)$/i), 70);
-  out.ref = clip(field(/(?:betalingskenmerk|kenmerk|factuurnummer|factuurnr\.?|invoice (?:number|no\.?|#)|reference|payment ref(?:erence)?|verwendungszweck|rechnungsnummer|rechnungs-?nr\.?)\s*[:#]?\s*([A-Z0-9][A-Z0-9 ./-]{1,50})/i), 140);
-  const d = /(?:vervaldatum|uiterlijk|te betalen v[oó]+r|due(?: date)?|pay by|fällig(?: am)?|zahlbar bis)\D{0,12}(\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}[./-]\d{4})/i.exec(t);
+  // The receiver: "t.n.v. X" also occurs in the middle of a sentence, so stop where the sentence goes on.
+  const STOP = /\s*(?:[;|·•\n(]|,(?!\s*(?:Inc|Ltd|LLC)\b)|\s[-–]\s|\b(?:onder vermelding|met vermelding|o\.?v\.?v\b|o\.v\.v|onder opgave|inzake|graag|quoting|with (?:the )?reference|please|reference|unter angabe|mit (?:dem )?verwendungszweck|verwendungszweck|bei der|bank(?:leitzahl)?:|bic|swift|iban|rekening|konto|account|sort code|kvk|btw|ust|vat|tel|e-?mail|factuur|rechnung|invoice)\b|\s(?:te|in)\s(?=[A-Z])|\s(?=[A-Z]{2}\d{2}[ \dA-Z]{10})).*$/is;
+  const tidy = (x) => { const y = clip(x.replace(STOP, ''), 70).replace(/[\s,:-]+$/, ''); return /[A-Za-zÀ-ž]{4,}\.$/.test(y) ? y.slice(0, -1) : y; };
+  const who = (re) => { const m = re.exec(t); return m ? tidy(m[1]) : ''; };
+  out.name = who(/(?<![\p{L}\d])(?:t\.?\s?n\.?\s?v\.?|ten name van|name of account|account (?:holder|name)|payable to|in favou?r of|beneficiary|payee|kontoinhaber(?:in)?|zahlungsempfänger(?:in)?|rekeninghouder|naam (?:ontvanger|begunstigde)|begunstigde)\s*[:.]?\s+([^\n]+)/iu)
+    || who(/^[ \t]*(?:naam|empfänger)\s*[:.]?\s+([^\n]+)/imu);
+  // The payment reference: it always has a digit in it and is never a date or an amount.
+  const REF = String.raw`(\d{2,}(?: \d{2,})+(?![\d.,/-])|[A-Z0-9][A-Z0-9./_-]{0,34})`;
+  const ref = (label) => {
+    for (const m of t.matchAll(new RegExp(String.raw`(?<![\p{L}\d])(?:${label})\s*[:#.]?\s*#?${REF}`, 'giu'))) {
+      const v = m[1].replace(/[./_-]+$/, '');
+      if (/\d/.test(v) && v.length > 1 && !isoDate(v) && !/^\d{1,3}(?:[.,]\d{3})*[.,]\d{2}$/.test(v)) return clip(v, 140);
+    }
+    return '';
+  };
+  const NR = String.raw`factuur\s?-?(?:nummer|nr\.?|no\.?)|rechnungs?\s?-?(?:nummer|nr\.?|no\.?)|invoice\s?(?:number|nr\.?|no\.?|num\.?|#|id)`;
+  // Table layout: "Invoice number  Date" on one line, the values on the next.
+  const row = lines.findIndex((r) => new RegExp(`^(?:${NR})(?!\\d)`, 'i').test(r) && !/\d/.test(r)), cell = row >= 0 ? /^[A-Z0-9][A-Z0-9./_-]*/i.exec(lines[row + 1] || '')?.[0] || '' : '';
+  out.ref = ref('betalingskenmerk|payment ref(?:erence)?|verwendungszweck') || ref(String.raw`(?:onder vermelding van|o\.?\s?v\.?\s?v\.?|unter angabe|quoting)(?:\s(?:het|de|der|des|the|van))*(?:\s(?:${NR}))?`)
+    || ref(NR) || (/\d/.test(cell) && !isoDate(cell) ? cell : '') || ref('factuur|rechnung|invoice') || ref(String.raw`(?<!(?:uw|your|ihre?)\s)(?:kenmerk|reference)`);
+  const d = /(?:vervaldatum|uiterlijk|v[oó][oó]r(?= \d)|due(?: date)?|pay by|fällig(?: am)?|zahlbar bis|bis(?: zum)?(?= \d))\D{0,12}(\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}[./-]\d{4})/i.exec(t);
   if (d) out.due = isoDate(d[1]);
   return out;
 }
@@ -293,13 +310,17 @@ export function readBankFile(input) {
 }
 /** Ticks off open invoices [{id, ref, cent}]. Reference and amount = 'paid'; reference with another amount = 'check'; only the same amount = 'maybe'. */
 export function match(open, credits) {
-  const out = [], flat = (s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const out = [], rest = [], used = new Set(), flat = (s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, '');
   for (const b of open) {
-    const rf = validRf(b.ref) ? flat(b.ref) : '';
-    const hits = credits.filter((c) => (rf ? findRf(c.text).includes(rf) || flat(c.text).includes(rf) : b.ref && flat(b.ref).length >= 5 && flat(c.text).includes(flat(b.ref))));
+    const rf = validRf(b.ref) ? flat(b.ref) : '', key = flat(b.ref ?? '');
+    // Your own invoice number: spaces and dashes may differ, but 2026-11 is not 2026-118.
+    const own = !rf && key.length >= 5 && new RegExp((/^\d/.test(key) ? '(?<!\\d)' : '') + [...key].join('[^A-Z0-9]*') + (/\d$/.test(key) ? '(?!\\d)' : ''));
+    const hits = credits.filter((c) => (rf ? findRf(c.text).includes(rf) || flat(c.text).includes(rf) : own && own.test(String(c.text).toUpperCase())));
     const sum = hits.reduce((a, c) => a + c.cent, 0);
-    if (hits.length) out.push({ id: b.id, status: sum === b.cent ? 'paid' : 'check', got: sum, date: hits.at(-1).date });
-    else if (credits.some((c) => c.cent === b.cent)) out.push({ id: b.id, status: 'maybe', got: b.cent, date: '' });
+    if (hits.length) hits.forEach((c) => used.add(c)), out.push({ id: b.id, status: sum === b.cent ? 'paid' : 'check', got: sum, date: hits.at(-1).date, text: hits.at(-1).text });
+    else rest.push(b);
   }
-  return out;
+  // Only the amount is the same: a hint, and never with a payment that already belongs to another invoice.
+  for (const b of rest) { const same = credits.filter((c) => c.cent === b.cent && !used.has(c)); if (same.length) out.push({ id: b.id, status: 'maybe', got: b.cent, date: same.length === 1 ? same[0].date : '', text: same.length === 1 ? same[0].text : '' }); }
+  const at = new Map(open.map((b, i) => [b.id, i])); return out.sort((x, y) => at.get(x.id) - at.get(y.id));
 }

@@ -3,7 +3,7 @@
   "name": "app.billhaven/billhaven",
   "title": "BillHaven",
   "description": "Make and check euro payment QR codes, and see which invoices were paid from a bank file.",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "websiteUrl": "https://billhaven.app/for-ai-agents/",
   "repository": {
     "url": "https://github.com/mikebillnova-create/billhaven-mcp",
@@ -12,8 +12,8 @@
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/mikebillnova-create/billhaven-mcp/releases/download/v1.1.0/billhaven.mcpb",
-      "fileSha256": "7a621f93e3de5a8fa2b9d55f2f0f3b433633561bead120b52c79586ff3538959",
+      "identifier": "https://github.com/mikebillnova-create/billhaven-mcp/releases/download/v1.1.1/billhaven.mcpb",
+      "fileSha256": "3d32f865a2e815ce8bbc8be68a0fae1351256bb451b8ed2151fe4314365b4619",
       "transport": {
         "type": "stdio"
       }

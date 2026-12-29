@@ -1,6 +1,6 @@
 {
   "name": "billhaven",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "SEPA payment QR codes (EPC069-12, GiroCode), IBAN and RF reference checks, and bank statements (CAMT.053, MT940, CSV) matched to open invoices. Library and local MCP server, no network calls.",
   "mcpName": "app.billhaven/billhaven",
   "type": "module",
