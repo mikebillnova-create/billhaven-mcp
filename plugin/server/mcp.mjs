@@ -2279,7 +2279,7 @@ function heading(rows, at) {
   const c = {
     amount: amount2,
     credit: find(/^(credit|crédit|haben|gutschrift|bijschrijving|paid in|money in)\b(?!.*debit)/),
-    debit: find(/^(debit|débit|debet|soll|belastung|afschrijving|paid out|money out)\b(?!.*credit)/),
+    debit: find(/^(debit|débit|debet|soll|belastung|lastschrift|afschrijving|paid out|money out)\b(?!.*credit)/),
     dir: find(/af ?\/? ?bij|debit ?\/? ?credit|credit ?\/? ?deb[ie]t|soll ?\/ ?haben|^dc$|direction/),
     date: [/^(completed date|date completed|finished on|booking date|buchungstag|buchungsdatum|datum|date)/, /datum|date|buchung(stag)?$/].map(find).find((i2) => i2 >= 0) ?? -1,
     state: find(/^(status|state|info)$/),
@@ -2305,6 +2305,8 @@ function headless(rows) {
   if (r.length >= 8 && /^[A-Z]{3}$/.test(r[1]) && /^\d{8}$/.test(r[2]) && cents(r[4]) - cents(r[3]) === cents(r[6])) return { amount: 6, date: 2, ccy: [1], account: 0, balance: 4, texts: [7], skip: [3, 5] };
   return null;
 }
+var UNIT = /\b(aed|aud|bgn|brl|cad|chf|cny|czk|dkk|gbp|hkd|huf|ils|inr|isk|jpy|nok|nzd|pln|ron|sek|sgd|thb|try|usd|zar)\b/i;
+var unitOf = (c, above) => (UNIT.exec(`${c.head?.[c.amount] || ""} ${c.head?.[c.credit] || ""}`) || UNIT.exec(above.map((r) => /(?:w.{1,2}hrung|currency|munt|muntsoort|devises?|m[eě]na)\W{1,4}([a-z]{3})\b/i.exec(r.join(" "))?.[1]).find(Boolean) || ""))?.[1].toUpperCase() || "EUR";
 var NOT_BOOKED = /vorgemerkt|pending|revert|declin|failed|cancel|refunded|denied|expired|on hold|geweigerd|geannuleerd|refus|storniert/i;
 function csvTable(text2) {
   let best = null;
@@ -2324,12 +2326,12 @@ function csvTable(text2) {
     }
   }
   if (!best) throw new Error("columns");
-  const { c } = best, rows = parseCsv(text2, best.sep).slice(best.from), cell2 = (r, i2) => i2 >= 0 ? (r[i2] || "").trim() : "", at = (r, i2) => cell2(r, i2 ?? -1), money = (s) => /^[+-]?0+([.,]0+)?$/.test(s) ? 0 : signed(s);
+  const { c } = best, every2 = parseCsv(text2, best.sep), rows = every2.slice(best.from), unit = c.ccy?.length ? "EUR" : unitOf(c, every2.slice(0, best.from)), cell2 = (r, i2) => i2 >= 0 ? (r[i2] || "").trim() : "", at = (r, i2) => cell2(r, i2 ?? -1), money = (s) => /^[+-]?0+([.,]0+)?$/.test(s) ? 0 : signed(s);
   const slash = rows.map((r) => /^(\d{1,2})\/(\d{1,2})\/\d{4}/.exec(at(r, c.date))).filter(Boolean), us = slash.some((m) => +m[2] > 12) && !slash.some((m) => +m[1] > 12);
   const skip = /* @__PURE__ */ new Set([c.amount, c.credit, c.debit, c.balance, c.fee, c.net, c.date, c.account, ...c.skip || [], ...(c.head || []).flatMap((k, i2) => /datum|\bdate\b|buchungstag|valuta|wertstellung|(created|finished) on$|amount|betrag|bedrag|saldo|balance/.test(k) && !/ref|kenmerk|betreff|n[ru]m|number|omschr|descr|invoice|factuur|rechnung/.test(k) ? [i2] : [])]);
   const out = [], unread = [], names = c.names || [], own = (k, re) => re.test(c.head?.[k] || "");
   rows.forEach((r, k) => {
-    let cent2 = c.amount >= 0 ? money(cell2(r, c.amount)) : null, ccy = (c.ccy || []).map((i2) => cell2(r, i2)).find((x2) => /^[A-Z]{3}$/.test(x2) && x2 !== "EUR") || "EUR", fee = 0;
+    let cent2 = c.amount >= 0 ? money(cell2(r, c.amount)) : null, ccy = (c.ccy || []).map((i2) => cell2(r, i2)).find((x2) => /^[A-Z]{3}$/.test(x2) && x2 !== "EUR") || unit, fee = 0;
     if (c.amount < 0) {
       const plus = signed(cell2(r, c.credit)), min = signed(cell2(r, c.debit));
       cent2 = plus ? Math.abs(plus) : min ? -Math.abs(min) : [c.credit, c.debit].some((i2) => money(cell2(r, i2)) === 0) ? 0 : null;

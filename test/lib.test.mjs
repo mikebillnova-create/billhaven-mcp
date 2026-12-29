@@ -62,3 +62,9 @@ test('match: a piece of a date, a time or an amount is not an invoice number, an
   for (const [ref, ...texts] of [['12-2026', '05.12.2026', 'dd.05-12-2026', '05.12.2026,rent', '01.12.2026-31.12.2026', '05 12 2026', '05/12/2026 10:04'], ['2026-12', '2026-12-05', '2026-12-01-2026-12-31', '2026-12-05T10:04:21'], ['2026.01', 'order 2026-01-15', 'total 2,026.01'], ['12500', 'EUR125.00', '125.00USD', '125,00'], ['100421', '05.12.2026 10:04:21'], ['2026-125', '31.12.2026 125,00']]) for (const t of texts) assert.equal(status(ref, t), 'maybe', `${ref} in ${t}`);
   for (const [ref, ...texts] of [['2026-12', 'invoice 2026-12 of 05-12-2026', '2026-12-05 invoice 2026/12'], ['2026.01', 'invoice 2026.01, 125,00 EUR'], ['12500', 'invoice 12500, 125,00'], ['20260042', 'invoice 20260042,43', '20260042,20260043'], ['2026-12-05', 'invoice 2026-12-05'], ['2027-0042', '2027-0042-2']]) for (const t of texts) assert.equal(status(ref, t), 'paid', `${ref} in ${t}`);
 });
+test('csv: the currency is read from the heading or from above the table, and Lastschrift is money out', () => {
+  const read = (t) => B.csvTable(t).rows.map((r) => [r.cent, r.ccy]);
+  assert.deepEqual(read('Konto:;CH9300762011623852957\nWährung:;CHF\nDatum;Avisierungstext;Gutschrift in CHF;Lastschrift in CHF\n01.12.2026;A;1\'250.00;\n02.12.2026;B;;-20.50\n'), [[125000, 'CHF'], [-2050, 'CHF']]);
+  assert.deepEqual([read('Currency: USD\nDate,Description,Amount\n2026-12-01,a,5.00\n'), read('Date,Description,Amount (GBP)\n2026-12-01,a,5.00\n'), read('Date,Description,Amount\n2026-12-01,paid 5 USD,5.00\n'), read('Datum;Betrag (EUR);Verwendungszweck\n01.12.2026;5,00;USD\n')], [[[500, 'USD']], [[500, 'GBP']], [[500, 'EUR']], [[500, 'EUR']]]);
+  assert.equal(B.csvRows('Datum;Text;Gutschrift in CHF;Lastschrift in CHF\n01.12.2026;RE 2026-0042;125.00;\n').length, 0);
+});

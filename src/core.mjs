@@ -175,7 +175,7 @@ function heading(rows, at) {
   if (amount < 0) amount = find(/^(gross|brutto|bruto)$/);
   if (amount < 0) amount = find(/bedrag|amount|betrag/);
   const c = {
-    amount, credit: find(/^(credit|crédit|haben|gutschrift|bijschrijving|paid in|money in)\b(?!.*debit)/), debit: find(/^(debit|débit|debet|soll|belastung|afschrijving|paid out|money out)\b(?!.*credit)/),
+    amount, credit: find(/^(credit|crédit|haben|gutschrift|bijschrijving|paid in|money in)\b(?!.*debit)/), debit: find(/^(debit|débit|debet|soll|belastung|lastschrift|afschrijving|paid out|money out)\b(?!.*credit)/),
     dir: find(/af ?\/? ?bij|debit ?\/? ?credit|credit ?\/? ?deb[ie]t|soll ?\/ ?haben|^dc$|direction/), date: [/^(completed date|date completed|finished on|booking date|buchungstag|buchungsdatum|datum|date)/, /datum|date|buchung(stag)?$/].map(find).find((i) => i >= 0) ?? -1, state: find(/^(status|state|info)$/),
     ...(both && { wise }), fee: both ? wise.fee : head.includes('balance') ? find(/^fee$/) : -1, net: find(/^(net|netto)$/), memo: find(/^balance impact$/), balance: find(/^(saldo na |running balance$|balance$)/),
     account: find(/^(auftragskonto|iban\/bban|rekening|rekeningnummer|account|account name)$/), iban: find(/^(tegenrekening|partner iban|counterparty$|payee account number|account number|kontonummer|beneficiary iban|iban$)/),
@@ -194,6 +194,9 @@ function headless(rows) {
   if (r.length >= 8 && /^[A-Z]{3}$/.test(r[1]) && /^\d{8}$/.test(r[2]) && cents(r[4]) - cents(r[3]) === cents(r[6])) return { amount: 6, date: 2, ccy: [1], account: 0, balance: 4, texts: [7], skip: [3, 5] }; // ABN AMRO (tab)
   return null;
 }
+// A file without a currency column can name it in the heading ("Gutschrift in CHF") or above the table ("Currency: CHF"). Only then it is not the euro.
+const UNIT = /\b(aed|aud|bgn|brl|cad|chf|cny|czk|dkk|gbp|hkd|huf|ils|inr|isk|jpy|nok|nzd|pln|ron|sek|sgd|thb|try|usd|zar)\b/i;
+const unitOf = (c, above) => (UNIT.exec(`${c.head?.[c.amount] || ''} ${c.head?.[c.credit] || ''}`) || UNIT.exec(above.map((r) => /(?:w.{1,2}hrung|currency|munt|muntsoort|devises?|m[eě]na)\W{1,4}([a-z]{3})\b/i.exec(r.join(' '))?.[1]).find(Boolean) || ''))?.[1].toUpperCase() || 'EUR';
 const NOT_BOOKED = /vorgemerkt|pending|revert|declin|failed|cancel|refunded|denied|expired|on hold|geweigerd|geannuleerd|refus|storniert/i;
 /**
  * Every row of a bank CSV: {rows: [{nr, date, cent, ccy, name, iban, text, ref, account, status, line, balance, all}], unread, named}.
@@ -211,14 +214,14 @@ export function csvTable(text) {
     if (!best && rows.length) { const c = headless(rows); if (c) best = { c, sep, from: 0, width: 0 }; }
   }
   if (!best) throw new Error('columns');
-  const { c } = best, rows = parseCsv(text, best.sep).slice(best.from), cell = (r, i) => (i >= 0 ? (r[i] || '').trim() : ''), at = (r, i) => cell(r, i ?? -1), money = (s) => (/^[+-]?0+([.,]0+)?$/.test(s) ? 0 : signed(s));
+  const { c } = best, every = parseCsv(text, best.sep), rows = every.slice(best.from), unit = c.ccy?.length ? 'EUR' : unitOf(c, every.slice(0, best.from)), cell = (r, i) => (i >= 0 ? (r[i] || '').trim() : ''), at = (r, i) => cell(r, i ?? -1), money = (s) => (/^[+-]?0+([.,]0+)?$/.test(s) ? 0 : signed(s));
   // 12/28/2026 can only be American; then the whole file is.
   const slash = rows.map((r) => /^(\d{1,2})\/(\d{1,2})\/\d{4}/.exec(at(r, c.date))).filter(Boolean), us = slash.some((m) => +m[2] > 12) && !slash.some((m) => +m[1] > 12);
   // `all` is where an invoice number is looked for: dates, amounts and balances are not part of that.
   const skip = new Set([c.amount, c.credit, c.debit, c.balance, c.fee, c.net, c.date, c.account, ...(c.skip || []), ...(c.head || []).flatMap((k, i) => (/datum|\bdate\b|buchungstag|valuta|wertstellung|(created|finished) on$|amount|betrag|bedrag|saldo|balance/.test(k) && !/ref|kenmerk|betreff|n[ru]m|number|omschr|descr|invoice|factuur|rechnung/.test(k) ? [i] : []))]);
   const out = [], unread = [], names = c.names || [], own = (k, re) => re.test(c.head?.[k] || '');
   rows.forEach((r, k) => {
-    let cent = c.amount >= 0 ? money(cell(r, c.amount)) : null, ccy = (c.ccy || []).map((i) => cell(r, i)).find((x) => /^[A-Z]{3}$/.test(x) && x !== 'EUR') || 'EUR', fee = 0;
+    let cent = c.amount >= 0 ? money(cell(r, c.amount)) : null, ccy = (c.ccy || []).map((i) => cell(r, i)).find((x) => /^[A-Z]{3}$/.test(x) && x !== 'EUR') || unit, fee = 0;
     if (c.amount < 0) { const plus = signed(cell(r, c.credit)), min = signed(cell(r, c.debit)); cent = plus ? Math.abs(plus) : min ? -Math.abs(min) : [c.credit, c.debit].some((i) => money(cell(r, i)) === 0) ? 0 : null; }
     if (cent !== null && OUT.test(at(r, c.dir))) cent = -Math.abs(cent);
     if (c.wise) { const inn = /^in$/i.test(at(r, c.dir)); const own = cell(r, inn ? c.wise.toCcy : c.wise.fromCcy).toUpperCase(); ccy = !own ? 'EUR' : /^[A-Z]{3}$/.test(own) ? own : 'XXX'; if (inn) cent = money(cell(r, c.wise.to)); fee = inn ? 0 : -Math.abs(money(at(r, c.fee)) || 0); }
