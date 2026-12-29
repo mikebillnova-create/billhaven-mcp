@@ -44,5 +44,8 @@
     "runtimes": {
       "node": ">=20"
     }
-  }
+  },
+  "privacy_policies": [
+    "https://billhaven.app/privacy/"
+  ]
 }

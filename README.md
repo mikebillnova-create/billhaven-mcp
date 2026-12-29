@@ -100,6 +100,14 @@ Checked by hand against public sample files (not in this repository) in the form
 - A correct IBAN says nothing about who owns the account. Compare the name with the bill.
 - Bookings that are still pending, and bookings in another currency than the euro, do not count as a payment.
 
+## Privacy Policy
+
+- **Collected by us:** nothing. The server sends nothing to Haven Digital Ltd or anyone else.
+- **Use and storage:** it reads only the files whose path you or your assistant give it, and keeps nothing after the answer. `make_payment_file` saves the file you asked for, on your computer.
+- **Shared with others:** the answer of a tool goes to your AI app and its model, like the rest of your conversation. `match_payments` returns only the matches; `read_bank_statement` returns names and account numbers. The two links from `create_payment_qr` hold the payment details behind the `#`, a part that browsers do not send to a server.
+- **How long:** we hold no data, so there is nothing to delete at our side.
+- **Contact:** mike@havendigital.co.uk. Full text: https://billhaven.app/privacy/
+
 ## Licence
 
 MIT. Made by [Haven Digital Ltd](https://havendigital.co.uk), the company behind [BillHaven](https://billhaven.app/).

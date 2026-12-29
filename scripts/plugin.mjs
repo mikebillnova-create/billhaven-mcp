@@ -1,0 +1,9 @@
+// Builds plugin/ (Claude plugin with the same MCP server in one readable file). Run: npm run plugin
+import { execFileSync } from 'node:child_process'; import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
+const { version, description, license, keywords } = JSON.parse(readFileSync('package.json', 'utf8')), json = (p, d) => writeFileSync(p, JSON.stringify(d, null, 2) + '\n');
+execFileSync(process.env.ESBUILD || 'node_modules/.bin/esbuild', ['src/mcp.mjs', '--bundle', '--platform=node', '--format=esm', '--target=node20', '--charset=utf8', '--legal-comments=inline', '--outfile=plugin/server/mcp.mjs'], { stdio: 'inherit' });
+json('plugin/package.json', { name: 'billhaven-plugin', version, private: true, type: 'module' });
+json('plugin/.claude-plugin/plugin.json', { name: 'billhaven', displayName: 'BillHaven', version, description, author: { name: 'Haven Digital Ltd', url: 'https://billhaven.app/' }, homepage: 'https://billhaven.app/for-ai-agents/', repository: 'https://github.com/mikebillnova-create/billhaven-mcp', license, keywords, icon: './icon.png', documentationUrl: 'https://github.com/mikebillnova-create/billhaven-mcp#readme', supportUrl: 'https://github.com/mikebillnova-create/billhaven-mcp/issues', privacyPolicyUrl: 'https://billhaven.app/privacy/', termsOfServiceUrl: 'https://billhaven.app/terms/', mcpServers: { billhaven: { command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/server/mcp.mjs'] } } });
+copyFileSync('LICENSE', 'plugin/LICENSE'); copyFileSync('icon.png', 'plugin/icon.png');
+const skill = readFileSync('skills/billhaven/SKILL.md', 'utf8'), line = /If the tools are missing, use the links below\.[^\n]*/; if (!line.test(skill)) throw new Error('skill text changed');
+writeFileSync('plugin/skills/billhaven/SKILL.md', skill.replace(line, 'If the tools are missing, use the links below.')); // the directory blocks install commands that are not pinned

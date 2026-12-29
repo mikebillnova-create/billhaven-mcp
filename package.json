@@ -22,7 +22,8 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "plugin": "node scripts/plugin.mjs"
   },
   "dependencies": {
     "fflate": "^0.8.4",

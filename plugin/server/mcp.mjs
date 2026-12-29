@@ -1,0 +1,2904 @@
+#!/usr/bin/env node
+
+// src/mcp.mjs
+import { readFileSync as readFileSync2, realpathSync as realpathSync2, statSync as statSync2, writeFileSync } from "node:fs";
+import { homedir as homedir2 } from "node:os";
+import { extname as extname2, resolve as resolve2 } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+
+// node_modules/qrcode-generator/dist/qrcode.mjs
+var qrcode = function(typeNumber, errorCorrectionLevel) {
+  const PAD0 = 236;
+  const PAD1 = 17;
+  let _typeNumber = typeNumber;
+  const _errorCorrectionLevel = QRErrorCorrectionLevel[errorCorrectionLevel];
+  let _modules = null;
+  let _moduleCount = 0;
+  let _dataCache = null;
+  const _dataList = [];
+  const _this = {};
+  const makeImpl = function(test, maskPattern) {
+    _moduleCount = _typeNumber * 4 + 17;
+    _modules = (function(moduleCount) {
+      const modules = new Array(moduleCount);
+      for (let row = 0; row < moduleCount; row += 1) {
+        modules[row] = new Array(moduleCount);
+        for (let col = 0; col < moduleCount; col += 1) {
+          modules[row][col] = null;
+        }
+      }
+      return modules;
+    })(_moduleCount);
+    setupPositionProbePattern(0, 0);
+    setupPositionProbePattern(_moduleCount - 7, 0);
+    setupPositionProbePattern(0, _moduleCount - 7);
+    setupPositionAdjustPattern();
+    setupTimingPattern();
+    setupTypeInfo(test, maskPattern);
+    if (_typeNumber >= 7) {
+      setupTypeNumber(test);
+    }
+    if (_dataCache == null) {
+      _dataCache = createData(_typeNumber, _errorCorrectionLevel, _dataList);
+    }
+    mapData(_dataCache, maskPattern);
+  };
+  const setupPositionProbePattern = function(row, col) {
+    for (let r = -1; r <= 7; r += 1) {
+      if (row + r <= -1 || _moduleCount <= row + r) continue;
+      for (let c = -1; c <= 7; c += 1) {
+        if (col + c <= -1 || _moduleCount <= col + c) continue;
+        if (0 <= r && r <= 6 && (c == 0 || c == 6) || 0 <= c && c <= 6 && (r == 0 || r == 6) || 2 <= r && r <= 4 && 2 <= c && c <= 4) {
+          _modules[row + r][col + c] = true;
+        } else {
+          _modules[row + r][col + c] = false;
+        }
+      }
+    }
+  };
+  const getBestMaskPattern = function() {
+    let minLostPoint = 0;
+    let pattern = 0;
+    for (let i2 = 0; i2 < 8; i2 += 1) {
+      makeImpl(true, i2);
+      const lostPoint = QRUtil.getLostPoint(_this);
+      if (i2 == 0 || minLostPoint > lostPoint) {
+        minLostPoint = lostPoint;
+        pattern = i2;
+      }
+    }
+    return pattern;
+  };
+  const setupTimingPattern = function() {
+    for (let r = 8; r < _moduleCount - 8; r += 1) {
+      if (_modules[r][6] != null) {
+        continue;
+      }
+      _modules[r][6] = r % 2 == 0;
+    }
+    for (let c = 8; c < _moduleCount - 8; c += 1) {
+      if (_modules[6][c] != null) {
+        continue;
+      }
+      _modules[6][c] = c % 2 == 0;
+    }
+  };
+  const setupPositionAdjustPattern = function() {
+    const pos = QRUtil.getPatternPosition(_typeNumber);
+    for (let i2 = 0; i2 < pos.length; i2 += 1) {
+      for (let j = 0; j < pos.length; j += 1) {
+        const row = pos[i2];
+        const col = pos[j];
+        if (_modules[row][col] != null) {
+          continue;
+        }
+        for (let r = -2; r <= 2; r += 1) {
+          for (let c = -2; c <= 2; c += 1) {
+            if (r == -2 || r == 2 || c == -2 || c == 2 || r == 0 && c == 0) {
+              _modules[row + r][col + c] = true;
+            } else {
+              _modules[row + r][col + c] = false;
+            }
+          }
+        }
+      }
+    }
+  };
+  const setupTypeNumber = function(test) {
+    const bits2 = QRUtil.getBCHTypeNumber(_typeNumber);
+    for (let i2 = 0; i2 < 18; i2 += 1) {
+      const mod = !test && (bits2 >> i2 & 1) == 1;
+      _modules[Math.floor(i2 / 3)][i2 % 3 + _moduleCount - 8 - 3] = mod;
+    }
+    for (let i2 = 0; i2 < 18; i2 += 1) {
+      const mod = !test && (bits2 >> i2 & 1) == 1;
+      _modules[i2 % 3 + _moduleCount - 8 - 3][Math.floor(i2 / 3)] = mod;
+    }
+  };
+  const setupTypeInfo = function(test, maskPattern) {
+    const data = _errorCorrectionLevel << 3 | maskPattern;
+    const bits2 = QRUtil.getBCHTypeInfo(data);
+    for (let i2 = 0; i2 < 15; i2 += 1) {
+      const mod = !test && (bits2 >> i2 & 1) == 1;
+      if (i2 < 6) {
+        _modules[i2][8] = mod;
+      } else if (i2 < 8) {
+        _modules[i2 + 1][8] = mod;
+      } else {
+        _modules[_moduleCount - 15 + i2][8] = mod;
+      }
+    }
+    for (let i2 = 0; i2 < 15; i2 += 1) {
+      const mod = !test && (bits2 >> i2 & 1) == 1;
+      if (i2 < 8) {
+        _modules[8][_moduleCount - i2 - 1] = mod;
+      } else if (i2 < 9) {
+        _modules[8][15 - i2 - 1 + 1] = mod;
+      } else {
+        _modules[8][15 - i2 - 1] = mod;
+      }
+    }
+    _modules[_moduleCount - 8][8] = !test;
+  };
+  const mapData = function(data, maskPattern) {
+    let inc = -1;
+    let row = _moduleCount - 1;
+    let bitIndex = 7;
+    let byteIndex = 0;
+    const maskFunc = QRUtil.getMaskFunction(maskPattern);
+    for (let col = _moduleCount - 1; col > 0; col -= 2) {
+      if (col == 6) col -= 1;
+      while (true) {
+        for (let c = 0; c < 2; c += 1) {
+          if (_modules[row][col - c] == null) {
+            let dark = false;
+            if (byteIndex < data.length) {
+              dark = (data[byteIndex] >>> bitIndex & 1) == 1;
+            }
+            const mask = maskFunc(row, col - c);
+            if (mask) {
+              dark = !dark;
+            }
+            _modules[row][col - c] = dark;
+            bitIndex -= 1;
+            if (bitIndex == -1) {
+              byteIndex += 1;
+              bitIndex = 7;
+            }
+          }
+        }
+        row += inc;
+        if (row < 0 || _moduleCount <= row) {
+          row -= inc;
+          inc = -inc;
+          break;
+        }
+      }
+    }
+  };
+  const createBytes = function(buffer, rsBlocks) {
+    let offset = 0;
+    let maxDcCount = 0;
+    let maxEcCount = 0;
+    const dcdata = new Array(rsBlocks.length);
+    const ecdata = new Array(rsBlocks.length);
+    for (let r = 0; r < rsBlocks.length; r += 1) {
+      const dcCount = rsBlocks[r].dataCount;
+      const ecCount = rsBlocks[r].totalCount - dcCount;
+      maxDcCount = Math.max(maxDcCount, dcCount);
+      maxEcCount = Math.max(maxEcCount, ecCount);
+      dcdata[r] = new Array(dcCount);
+      for (let i2 = 0; i2 < dcdata[r].length; i2 += 1) {
+        dcdata[r][i2] = 255 & buffer.getBuffer()[i2 + offset];
+      }
+      offset += dcCount;
+      const rsPoly = QRUtil.getErrorCorrectPolynomial(ecCount);
+      const rawPoly = qrPolynomial(dcdata[r], rsPoly.getLength() - 1);
+      const modPoly = rawPoly.mod(rsPoly);
+      ecdata[r] = new Array(rsPoly.getLength() - 1);
+      for (let i2 = 0; i2 < ecdata[r].length; i2 += 1) {
+        const modIndex = i2 + modPoly.getLength() - ecdata[r].length;
+        ecdata[r][i2] = modIndex >= 0 ? modPoly.getAt(modIndex) : 0;
+      }
+    }
+    let totalCodeCount = 0;
+    for (let i2 = 0; i2 < rsBlocks.length; i2 += 1) {
+      totalCodeCount += rsBlocks[i2].totalCount;
+    }
+    const data = new Array(totalCodeCount);
+    let index = 0;
+    for (let i2 = 0; i2 < maxDcCount; i2 += 1) {
+      for (let r = 0; r < rsBlocks.length; r += 1) {
+        if (i2 < dcdata[r].length) {
+          data[index] = dcdata[r][i2];
+          index += 1;
+        }
+      }
+    }
+    for (let i2 = 0; i2 < maxEcCount; i2 += 1) {
+      for (let r = 0; r < rsBlocks.length; r += 1) {
+        if (i2 < ecdata[r].length) {
+          data[index] = ecdata[r][i2];
+          index += 1;
+        }
+      }
+    }
+    return data;
+  };
+  const createData = function(typeNumber2, errorCorrectionLevel2, dataList) {
+    const rsBlocks = QRRSBlock.getRSBlocks(typeNumber2, errorCorrectionLevel2);
+    const buffer = qrBitBuffer();
+    for (let i2 = 0; i2 < dataList.length; i2 += 1) {
+      const data = dataList[i2];
+      buffer.put(data.getMode(), 4);
+      buffer.put(data.getLength(), QRUtil.getLengthInBits(data.getMode(), typeNumber2));
+      data.write(buffer);
+    }
+    let totalDataCount = 0;
+    for (let i2 = 0; i2 < rsBlocks.length; i2 += 1) {
+      totalDataCount += rsBlocks[i2].dataCount;
+    }
+    if (buffer.getLengthInBits() > totalDataCount * 8) {
+      throw "code length overflow. (" + buffer.getLengthInBits() + ">" + totalDataCount * 8 + ")";
+    }
+    if (buffer.getLengthInBits() + 4 <= totalDataCount * 8) {
+      buffer.put(0, 4);
+    }
+    while (buffer.getLengthInBits() % 8 != 0) {
+      buffer.putBit(false);
+    }
+    while (true) {
+      if (buffer.getLengthInBits() >= totalDataCount * 8) {
+        break;
+      }
+      buffer.put(PAD0, 8);
+      if (buffer.getLengthInBits() >= totalDataCount * 8) {
+        break;
+      }
+      buffer.put(PAD1, 8);
+    }
+    return createBytes(buffer, rsBlocks);
+  };
+  _this.addData = function(data, mode) {
+    mode = mode || "Byte";
+    let newData = null;
+    switch (mode) {
+      case "Numeric":
+        newData = qrNumber(data);
+        break;
+      case "Alphanumeric":
+        newData = qrAlphaNum(data);
+        break;
+      case "Byte":
+        newData = qr8BitByte(data);
+        break;
+      case "Kanji":
+        newData = qrKanji(data);
+        break;
+      default:
+        throw "mode:" + mode;
+    }
+    _dataList.push(newData);
+    _dataCache = null;
+  };
+  _this.isDark = function(row, col) {
+    if (row < 0 || _moduleCount <= row || col < 0 || _moduleCount <= col) {
+      throw row + "," + col;
+    }
+    return _modules[row][col];
+  };
+  _this.getModuleCount = function() {
+    return _moduleCount;
+  };
+  _this.make = function() {
+    if (_typeNumber < 1) {
+      let typeNumber2 = 1;
+      for (; typeNumber2 < 40; typeNumber2++) {
+        const rsBlocks = QRRSBlock.getRSBlocks(typeNumber2, _errorCorrectionLevel);
+        const buffer = qrBitBuffer();
+        for (let i2 = 0; i2 < _dataList.length; i2++) {
+          const data = _dataList[i2];
+          buffer.put(data.getMode(), 4);
+          buffer.put(data.getLength(), QRUtil.getLengthInBits(data.getMode(), typeNumber2));
+          data.write(buffer);
+        }
+        let totalDataCount = 0;
+        for (let i2 = 0; i2 < rsBlocks.length; i2++) {
+          totalDataCount += rsBlocks[i2].dataCount;
+        }
+        if (buffer.getLengthInBits() <= totalDataCount * 8) {
+          break;
+        }
+      }
+      _typeNumber = typeNumber2;
+    }
+    makeImpl(false, getBestMaskPattern());
+  };
+  _this.createTableTag = function(cellSize, margin) {
+    cellSize = cellSize || 2;
+    margin = typeof margin == "undefined" ? cellSize * 4 : margin;
+    let qrHtml = "";
+    qrHtml += '<table style="';
+    qrHtml += " border-width: 0px; border-style: none;";
+    qrHtml += " border-collapse: collapse;";
+    qrHtml += " padding: 0px; margin: " + margin + "px;";
+    qrHtml += '">';
+    qrHtml += "<tbody>";
+    for (let r = 0; r < _this.getModuleCount(); r += 1) {
+      qrHtml += "<tr>";
+      for (let c = 0; c < _this.getModuleCount(); c += 1) {
+        qrHtml += '<td style="';
+        qrHtml += " border-width: 0px; border-style: none;";
+        qrHtml += " border-collapse: collapse;";
+        qrHtml += " padding: 0px; margin: 0px;";
+        qrHtml += " width: " + cellSize + "px;";
+        qrHtml += " height: " + cellSize + "px;";
+        qrHtml += " background-color: ";
+        qrHtml += _this.isDark(r, c) ? "#000000" : "#ffffff";
+        qrHtml += ";";
+        qrHtml += '"/>';
+      }
+      qrHtml += "</tr>";
+    }
+    qrHtml += "</tbody>";
+    qrHtml += "</table>";
+    return qrHtml;
+  };
+  _this.createSvgTag = function(cellSize, margin, alt, title) {
+    let opts = {};
+    if (typeof arguments[0] == "object") {
+      opts = arguments[0];
+      cellSize = opts.cellSize;
+      margin = opts.margin;
+      alt = opts.alt;
+      title = opts.title;
+    }
+    cellSize = cellSize || 2;
+    margin = typeof margin == "undefined" ? cellSize * 4 : margin;
+    alt = typeof alt === "string" ? { text: alt } : alt || {};
+    alt.text = alt.text || null;
+    alt.id = alt.text ? alt.id || "qrcode-description" : null;
+    title = typeof title === "string" ? { text: title } : title || {};
+    title.text = title.text || null;
+    title.id = title.text ? title.id || "qrcode-title" : null;
+    const size = _this.getModuleCount() * cellSize + margin * 2;
+    let c, mc, r, mr, qrSvg = "", rect;
+    rect = "l" + cellSize + ",0 0," + cellSize + " -" + cellSize + ",0 0,-" + cellSize + "z ";
+    qrSvg += '<svg version="1.1" xmlns="http://www.w3.org/2000/svg"';
+    qrSvg += !opts.scalable ? ' width="' + size + 'px" height="' + size + 'px"' : "";
+    qrSvg += ' viewBox="0 0 ' + size + " " + size + '" ';
+    qrSvg += ' preserveAspectRatio="xMinYMin meet"';
+    qrSvg += title.text || alt.text ? ' role="img" aria-labelledby="' + escapeXml([title.id, alt.id].join(" ").trim()) + '"' : "";
+    qrSvg += ">";
+    qrSvg += title.text ? '<title id="' + escapeXml(title.id) + '">' + escapeXml(title.text) + "</title>" : "";
+    qrSvg += alt.text ? '<description id="' + escapeXml(alt.id) + '">' + escapeXml(alt.text) + "</description>" : "";
+    qrSvg += '<rect width="100%" height="100%" fill="white" cx="0" cy="0"/>';
+    qrSvg += '<path d="';
+    for (r = 0; r < _this.getModuleCount(); r += 1) {
+      mr = r * cellSize + margin;
+      for (c = 0; c < _this.getModuleCount(); c += 1) {
+        if (_this.isDark(r, c)) {
+          mc = c * cellSize + margin;
+          qrSvg += "M" + mc + "," + mr + rect;
+        }
+      }
+    }
+    qrSvg += '" stroke="transparent" fill="black"/>';
+    qrSvg += "</svg>";
+    return qrSvg;
+  };
+  _this.createDataURL = function(cellSize, margin) {
+    cellSize = cellSize || 2;
+    margin = typeof margin == "undefined" ? cellSize * 4 : margin;
+    const size = _this.getModuleCount() * cellSize + margin * 2;
+    const min = margin;
+    const max2 = size - margin;
+    return createDataURL(size, size, function(x2, y) {
+      if (min <= x2 && x2 < max2 && min <= y && y < max2) {
+        const c = Math.floor((x2 - min) / cellSize);
+        const r = Math.floor((y - min) / cellSize);
+        return _this.isDark(r, c) ? 0 : 1;
+      } else {
+        return 1;
+      }
+    });
+  };
+  _this.createImgTag = function(cellSize, margin, alt) {
+    cellSize = cellSize || 2;
+    margin = typeof margin == "undefined" ? cellSize * 4 : margin;
+    const size = _this.getModuleCount() * cellSize + margin * 2;
+    let img = "";
+    img += "<img";
+    img += ' src="';
+    img += _this.createDataURL(cellSize, margin);
+    img += '"';
+    img += ' width="';
+    img += size;
+    img += '"';
+    img += ' height="';
+    img += size;
+    img += '"';
+    if (alt) {
+      img += ' alt="';
+      img += escapeXml(alt);
+      img += '"';
+    }
+    img += "/>";
+    return img;
+  };
+  const escapeXml = function(s) {
+    let escaped = "";
+    for (let i2 = 0; i2 < s.length; i2 += 1) {
+      const c = s.charAt(i2);
+      switch (c) {
+        case "<":
+          escaped += "&lt;";
+          break;
+        case ">":
+          escaped += "&gt;";
+          break;
+        case "&":
+          escaped += "&amp;";
+          break;
+        case '"':
+          escaped += "&quot;";
+          break;
+        default:
+          escaped += c;
+          break;
+      }
+    }
+    return escaped;
+  };
+  const _createHalfASCII = function(margin) {
+    const cellSize = 1;
+    margin = typeof margin == "undefined" ? cellSize * 2 : margin;
+    const size = _this.getModuleCount() * cellSize + margin * 2;
+    const min = margin;
+    const max2 = size - margin;
+    let y, x2, r1, r2, p;
+    const blocks = {
+      "██": "█",
+      "█ ": "▀",
+      " █": "▄",
+      "  ": " "
+    };
+    const blocksLastLineNoMargin = {
+      "██": "▀",
+      "█ ": "▀",
+      " █": " ",
+      "  ": " "
+    };
+    let ascii = "";
+    for (y = 0; y < size; y += 2) {
+      r1 = Math.floor((y - min) / cellSize);
+      r2 = Math.floor((y + 1 - min) / cellSize);
+      for (x2 = 0; x2 < size; x2 += 1) {
+        p = "█";
+        if (min <= x2 && x2 < max2 && min <= y && y < max2 && _this.isDark(r1, Math.floor((x2 - min) / cellSize))) {
+          p = " ";
+        }
+        if (min <= x2 && x2 < max2 && min <= y + 1 && y + 1 < max2 && _this.isDark(r2, Math.floor((x2 - min) / cellSize))) {
+          p += " ";
+        } else {
+          p += "█";
+        }
+        ascii += margin < 1 && y + 1 >= max2 ? blocksLastLineNoMargin[p] : blocks[p];
+      }
+      ascii += "\n";
+    }
+    if (size % 2 && margin > 0) {
+      return ascii.substring(0, ascii.length - size - 1) + Array(size + 1).join("▀");
+    }
+    return ascii.substring(0, ascii.length - 1);
+  };
+  _this.createASCII = function(cellSize, margin) {
+    cellSize = cellSize || 1;
+    if (cellSize < 2) {
+      return _createHalfASCII(margin);
+    }
+    cellSize -= 1;
+    margin = typeof margin == "undefined" ? cellSize * 2 : margin;
+    const size = _this.getModuleCount() * cellSize + margin * 2;
+    const min = margin;
+    const max2 = size - margin;
+    let y, x2, r, p;
+    const white = Array(cellSize + 1).join("██");
+    const black = Array(cellSize + 1).join("  ");
+    let ascii = "";
+    let line = "";
+    for (y = 0; y < size; y += 1) {
+      r = Math.floor((y - min) / cellSize);
+      line = "";
+      for (x2 = 0; x2 < size; x2 += 1) {
+        p = 1;
+        if (min <= x2 && x2 < max2 && min <= y && y < max2 && _this.isDark(r, Math.floor((x2 - min) / cellSize))) {
+          p = 0;
+        }
+        line += p ? white : black;
+      }
+      for (r = 0; r < cellSize; r += 1) {
+        ascii += line + "\n";
+      }
+    }
+    return ascii.substring(0, ascii.length - 1);
+  };
+  _this.renderTo2dContext = function(context, cellSize) {
+    cellSize = cellSize || 2;
+    const length = _this.getModuleCount();
+    for (let row = 0; row < length; row++) {
+      for (let col = 0; col < length; col++) {
+        context.fillStyle = _this.isDark(row, col) ? "black" : "white";
+        context.fillRect(col * cellSize, row * cellSize, cellSize, cellSize);
+      }
+    }
+  };
+  return _this;
+};
+qrcode.stringToBytes = function(s) {
+  const bytes = [];
+  for (let i2 = 0; i2 < s.length; i2 += 1) {
+    const c = s.charCodeAt(i2);
+    bytes.push(c & 255);
+  }
+  return bytes;
+};
+qrcode.createStringToBytes = function(unicodeData, numChars) {
+  const unicodeMap = (function() {
+    const bin = base64DecodeInputStream(unicodeData);
+    const read = function() {
+      const b = bin.read();
+      if (b == -1) throw "eof";
+      return b;
+    };
+    let count = 0;
+    const unicodeMap2 = {};
+    while (true) {
+      const b0 = bin.read();
+      if (b0 == -1) break;
+      const b1 = read();
+      const b22 = read();
+      const b3 = read();
+      const k = String.fromCharCode(b0 << 8 | b1);
+      const v = b22 << 8 | b3;
+      unicodeMap2[k] = v;
+      count += 1;
+    }
+    if (count != numChars) {
+      throw count + " != " + numChars;
+    }
+    return unicodeMap2;
+  })();
+  const unknownChar = "?".charCodeAt(0);
+  return function(s) {
+    const bytes = [];
+    for (let i2 = 0; i2 < s.length; i2 += 1) {
+      const c = s.charCodeAt(i2);
+      if (c < 128) {
+        bytes.push(c);
+      } else {
+        const b = unicodeMap[s.charAt(i2)];
+        if (typeof b == "number") {
+          if ((b & 255) == b) {
+            bytes.push(b);
+          } else {
+            bytes.push(b >>> 8);
+            bytes.push(b & 255);
+          }
+        } else {
+          bytes.push(unknownChar);
+        }
+      }
+    }
+    return bytes;
+  };
+};
+var QRMode = {
+  MODE_NUMBER: 1 << 0,
+  MODE_ALPHA_NUM: 1 << 1,
+  MODE_8BIT_BYTE: 1 << 2,
+  MODE_KANJI: 1 << 3
+};
+var QRErrorCorrectionLevel = {
+  L: 1,
+  M: 0,
+  Q: 3,
+  H: 2
+};
+var QRMaskPattern = {
+  PATTERN000: 0,
+  PATTERN001: 1,
+  PATTERN010: 2,
+  PATTERN011: 3,
+  PATTERN100: 4,
+  PATTERN101: 5,
+  PATTERN110: 6,
+  PATTERN111: 7
+};
+var QRUtil = (function() {
+  const PATTERN_POSITION_TABLE = [
+    [],
+    [6, 18],
+    [6, 22],
+    [6, 26],
+    [6, 30],
+    [6, 34],
+    [6, 22, 38],
+    [6, 24, 42],
+    [6, 26, 46],
+    [6, 28, 50],
+    [6, 30, 54],
+    [6, 32, 58],
+    [6, 34, 62],
+    [6, 26, 46, 66],
+    [6, 26, 48, 70],
+    [6, 26, 50, 74],
+    [6, 30, 54, 78],
+    [6, 30, 56, 82],
+    [6, 30, 58, 86],
+    [6, 34, 62, 90],
+    [6, 28, 50, 72, 94],
+    [6, 26, 50, 74, 98],
+    [6, 30, 54, 78, 102],
+    [6, 28, 54, 80, 106],
+    [6, 32, 58, 84, 110],
+    [6, 30, 58, 86, 114],
+    [6, 34, 62, 90, 118],
+    [6, 26, 50, 74, 98, 122],
+    [6, 30, 54, 78, 102, 126],
+    [6, 26, 52, 78, 104, 130],
+    [6, 30, 56, 82, 108, 134],
+    [6, 34, 60, 86, 112, 138],
+    [6, 30, 58, 86, 114, 142],
+    [6, 34, 62, 90, 118, 146],
+    [6, 30, 54, 78, 102, 126, 150],
+    [6, 24, 50, 76, 102, 128, 154],
+    [6, 28, 54, 80, 106, 132, 158],
+    [6, 32, 58, 84, 110, 136, 162],
+    [6, 26, 54, 82, 110, 138, 166],
+    [6, 30, 58, 86, 114, 142, 170]
+  ];
+  const G15 = 1 << 10 | 1 << 8 | 1 << 5 | 1 << 4 | 1 << 2 | 1 << 1 | 1 << 0;
+  const G18 = 1 << 12 | 1 << 11 | 1 << 10 | 1 << 9 | 1 << 8 | 1 << 5 | 1 << 2 | 1 << 0;
+  const G15_MASK = 1 << 14 | 1 << 12 | 1 << 10 | 1 << 4 | 1 << 1;
+  const _this = {};
+  const getBCHDigit = function(data) {
+    let digit = 0;
+    while (data != 0) {
+      digit += 1;
+      data >>>= 1;
+    }
+    return digit;
+  };
+  _this.getBCHTypeInfo = function(data) {
+    let d = data << 10;
+    while (getBCHDigit(d) - getBCHDigit(G15) >= 0) {
+      d ^= G15 << getBCHDigit(d) - getBCHDigit(G15);
+    }
+    return (data << 10 | d) ^ G15_MASK;
+  };
+  _this.getBCHTypeNumber = function(data) {
+    let d = data << 12;
+    while (getBCHDigit(d) - getBCHDigit(G18) >= 0) {
+      d ^= G18 << getBCHDigit(d) - getBCHDigit(G18);
+    }
+    return data << 12 | d;
+  };
+  _this.getPatternPosition = function(typeNumber) {
+    return PATTERN_POSITION_TABLE[typeNumber - 1];
+  };
+  _this.getMaskFunction = function(maskPattern) {
+    switch (maskPattern) {
+      case QRMaskPattern.PATTERN000:
+        return function(i2, j) {
+          return (i2 + j) % 2 == 0;
+        };
+      case QRMaskPattern.PATTERN001:
+        return function(i2, j) {
+          return i2 % 2 == 0;
+        };
+      case QRMaskPattern.PATTERN010:
+        return function(i2, j) {
+          return j % 3 == 0;
+        };
+      case QRMaskPattern.PATTERN011:
+        return function(i2, j) {
+          return (i2 + j) % 3 == 0;
+        };
+      case QRMaskPattern.PATTERN100:
+        return function(i2, j) {
+          return (Math.floor(i2 / 2) + Math.floor(j / 3)) % 2 == 0;
+        };
+      case QRMaskPattern.PATTERN101:
+        return function(i2, j) {
+          return i2 * j % 2 + i2 * j % 3 == 0;
+        };
+      case QRMaskPattern.PATTERN110:
+        return function(i2, j) {
+          return (i2 * j % 2 + i2 * j % 3) % 2 == 0;
+        };
+      case QRMaskPattern.PATTERN111:
+        return function(i2, j) {
+          return (i2 * j % 3 + (i2 + j) % 2) % 2 == 0;
+        };
+      default:
+        throw "bad maskPattern:" + maskPattern;
+    }
+  };
+  _this.getErrorCorrectPolynomial = function(errorCorrectLength) {
+    let a = qrPolynomial([1], 0);
+    for (let i2 = 0; i2 < errorCorrectLength; i2 += 1) {
+      a = a.multiply(qrPolynomial([1, QRMath.gexp(i2)], 0));
+    }
+    return a;
+  };
+  _this.getLengthInBits = function(mode, type) {
+    if (1 <= type && type < 10) {
+      switch (mode) {
+        case QRMode.MODE_NUMBER:
+          return 10;
+        case QRMode.MODE_ALPHA_NUM:
+          return 9;
+        case QRMode.MODE_8BIT_BYTE:
+          return 8;
+        case QRMode.MODE_KANJI:
+          return 8;
+        default:
+          throw "mode:" + mode;
+      }
+    } else if (type < 27) {
+      switch (mode) {
+        case QRMode.MODE_NUMBER:
+          return 12;
+        case QRMode.MODE_ALPHA_NUM:
+          return 11;
+        case QRMode.MODE_8BIT_BYTE:
+          return 16;
+        case QRMode.MODE_KANJI:
+          return 10;
+        default:
+          throw "mode:" + mode;
+      }
+    } else if (type < 41) {
+      switch (mode) {
+        case QRMode.MODE_NUMBER:
+          return 14;
+        case QRMode.MODE_ALPHA_NUM:
+          return 13;
+        case QRMode.MODE_8BIT_BYTE:
+          return 16;
+        case QRMode.MODE_KANJI:
+          return 12;
+        default:
+          throw "mode:" + mode;
+      }
+    } else {
+      throw "type:" + type;
+    }
+  };
+  _this.getLostPoint = function(qrcode2) {
+    const moduleCount = qrcode2.getModuleCount();
+    let lostPoint = 0;
+    for (let row = 0; row < moduleCount; row += 1) {
+      for (let col = 0; col < moduleCount; col += 1) {
+        let sameCount = 0;
+        const dark = qrcode2.isDark(row, col);
+        for (let r = -1; r <= 1; r += 1) {
+          if (row + r < 0 || moduleCount <= row + r) {
+            continue;
+          }
+          for (let c = -1; c <= 1; c += 1) {
+            if (col + c < 0 || moduleCount <= col + c) {
+              continue;
+            }
+            if (r == 0 && c == 0) {
+              continue;
+            }
+            if (dark == qrcode2.isDark(row + r, col + c)) {
+              sameCount += 1;
+            }
+          }
+        }
+        if (sameCount > 5) {
+          lostPoint += 3 + sameCount - 5;
+        }
+      }
+    }
+    ;
+    for (let row = 0; row < moduleCount - 1; row += 1) {
+      for (let col = 0; col < moduleCount - 1; col += 1) {
+        let count = 0;
+        if (qrcode2.isDark(row, col)) count += 1;
+        if (qrcode2.isDark(row + 1, col)) count += 1;
+        if (qrcode2.isDark(row, col + 1)) count += 1;
+        if (qrcode2.isDark(row + 1, col + 1)) count += 1;
+        if (count == 0 || count == 4) {
+          lostPoint += 3;
+        }
+      }
+    }
+    for (let row = 0; row < moduleCount; row += 1) {
+      for (let col = 0; col < moduleCount - 6; col += 1) {
+        if (qrcode2.isDark(row, col) && !qrcode2.isDark(row, col + 1) && qrcode2.isDark(row, col + 2) && qrcode2.isDark(row, col + 3) && qrcode2.isDark(row, col + 4) && !qrcode2.isDark(row, col + 5) && qrcode2.isDark(row, col + 6)) {
+          lostPoint += 40;
+        }
+      }
+    }
+    for (let col = 0; col < moduleCount; col += 1) {
+      for (let row = 0; row < moduleCount - 6; row += 1) {
+        if (qrcode2.isDark(row, col) && !qrcode2.isDark(row + 1, col) && qrcode2.isDark(row + 2, col) && qrcode2.isDark(row + 3, col) && qrcode2.isDark(row + 4, col) && !qrcode2.isDark(row + 5, col) && qrcode2.isDark(row + 6, col)) {
+          lostPoint += 40;
+        }
+      }
+    }
+    let darkCount = 0;
+    for (let col = 0; col < moduleCount; col += 1) {
+      for (let row = 0; row < moduleCount; row += 1) {
+        if (qrcode2.isDark(row, col)) {
+          darkCount += 1;
+        }
+      }
+    }
+    const ratio = Math.abs(100 * darkCount / moduleCount / moduleCount - 50) / 5;
+    lostPoint += ratio * 10;
+    return lostPoint;
+  };
+  return _this;
+})();
+var QRMath = (function() {
+  const EXP_TABLE = new Array(256);
+  const LOG_TABLE = new Array(256);
+  for (let i2 = 0; i2 < 8; i2 += 1) {
+    EXP_TABLE[i2] = 1 << i2;
+  }
+  for (let i2 = 8; i2 < 256; i2 += 1) {
+    EXP_TABLE[i2] = EXP_TABLE[i2 - 4] ^ EXP_TABLE[i2 - 5] ^ EXP_TABLE[i2 - 6] ^ EXP_TABLE[i2 - 8];
+  }
+  for (let i2 = 0; i2 < 255; i2 += 1) {
+    LOG_TABLE[EXP_TABLE[i2]] = i2;
+  }
+  const _this = {};
+  _this.glog = function(n) {
+    if (n < 1) {
+      throw "glog(" + n + ")";
+    }
+    return LOG_TABLE[n];
+  };
+  _this.gexp = function(n) {
+    while (n < 0) {
+      n += 255;
+    }
+    while (n >= 256) {
+      n -= 255;
+    }
+    return EXP_TABLE[n];
+  };
+  return _this;
+})();
+var qrPolynomial = function(num, shift) {
+  if (typeof num.length == "undefined") {
+    throw num.length + "/" + shift;
+  }
+  const _num = (function() {
+    let offset = 0;
+    while (offset < num.length && num[offset] == 0) {
+      offset += 1;
+    }
+    const _num2 = new Array(num.length - offset + shift);
+    for (let i2 = 0; i2 < num.length - offset; i2 += 1) {
+      _num2[i2] = num[i2 + offset];
+    }
+    return _num2;
+  })();
+  const _this = {};
+  _this.getAt = function(index) {
+    return _num[index];
+  };
+  _this.getLength = function() {
+    return _num.length;
+  };
+  _this.multiply = function(e) {
+    const num2 = new Array(_this.getLength() + e.getLength() - 1);
+    for (let i2 = 0; i2 < _this.getLength(); i2 += 1) {
+      for (let j = 0; j < e.getLength(); j += 1) {
+        num2[i2 + j] ^= QRMath.gexp(QRMath.glog(_this.getAt(i2)) + QRMath.glog(e.getAt(j)));
+      }
+    }
+    return qrPolynomial(num2, 0);
+  };
+  _this.mod = function(e) {
+    if (_this.getLength() - e.getLength() < 0) {
+      return _this;
+    }
+    const ratio = QRMath.glog(_this.getAt(0)) - QRMath.glog(e.getAt(0));
+    const num2 = new Array(_this.getLength());
+    for (let i2 = 0; i2 < _this.getLength(); i2 += 1) {
+      num2[i2] = _this.getAt(i2);
+    }
+    for (let i2 = 0; i2 < e.getLength(); i2 += 1) {
+      num2[i2] ^= QRMath.gexp(QRMath.glog(e.getAt(i2)) + ratio);
+    }
+    return qrPolynomial(num2, 0).mod(e);
+  };
+  return _this;
+};
+var QRRSBlock = (function() {
+  const RS_BLOCK_TABLE = [
+    // L
+    // M
+    // Q
+    // H
+    // 1
+    [1, 26, 19],
+    [1, 26, 16],
+    [1, 26, 13],
+    [1, 26, 9],
+    // 2
+    [1, 44, 34],
+    [1, 44, 28],
+    [1, 44, 22],
+    [1, 44, 16],
+    // 3
+    [1, 70, 55],
+    [1, 70, 44],
+    [2, 35, 17],
+    [2, 35, 13],
+    // 4
+    [1, 100, 80],
+    [2, 50, 32],
+    [2, 50, 24],
+    [4, 25, 9],
+    // 5
+    [1, 134, 108],
+    [2, 67, 43],
+    [2, 33, 15, 2, 34, 16],
+    [2, 33, 11, 2, 34, 12],
+    // 6
+    [2, 86, 68],
+    [4, 43, 27],
+    [4, 43, 19],
+    [4, 43, 15],
+    // 7
+    [2, 98, 78],
+    [4, 49, 31],
+    [2, 32, 14, 4, 33, 15],
+    [4, 39, 13, 1, 40, 14],
+    // 8
+    [2, 121, 97],
+    [2, 60, 38, 2, 61, 39],
+    [4, 40, 18, 2, 41, 19],
+    [4, 40, 14, 2, 41, 15],
+    // 9
+    [2, 146, 116],
+    [3, 58, 36, 2, 59, 37],
+    [4, 36, 16, 4, 37, 17],
+    [4, 36, 12, 4, 37, 13],
+    // 10
+    [2, 86, 68, 2, 87, 69],
+    [4, 69, 43, 1, 70, 44],
+    [6, 43, 19, 2, 44, 20],
+    [6, 43, 15, 2, 44, 16],
+    // 11
+    [4, 101, 81],
+    [1, 80, 50, 4, 81, 51],
+    [4, 50, 22, 4, 51, 23],
+    [3, 36, 12, 8, 37, 13],
+    // 12
+    [2, 116, 92, 2, 117, 93],
+    [6, 58, 36, 2, 59, 37],
+    [4, 46, 20, 6, 47, 21],
+    [7, 42, 14, 4, 43, 15],
+    // 13
+    [4, 133, 107],
+    [8, 59, 37, 1, 60, 38],
+    [8, 44, 20, 4, 45, 21],
+    [12, 33, 11, 4, 34, 12],
+    // 14
+    [3, 145, 115, 1, 146, 116],
+    [4, 64, 40, 5, 65, 41],
+    [11, 36, 16, 5, 37, 17],
+    [11, 36, 12, 5, 37, 13],
+    // 15
+    [5, 109, 87, 1, 110, 88],
+    [5, 65, 41, 5, 66, 42],
+    [5, 54, 24, 7, 55, 25],
+    [11, 36, 12, 7, 37, 13],
+    // 16
+    [5, 122, 98, 1, 123, 99],
+    [7, 73, 45, 3, 74, 46],
+    [15, 43, 19, 2, 44, 20],
+    [3, 45, 15, 13, 46, 16],
+    // 17
+    [1, 135, 107, 5, 136, 108],
+    [10, 74, 46, 1, 75, 47],
+    [1, 50, 22, 15, 51, 23],
+    [2, 42, 14, 17, 43, 15],
+    // 18
+    [5, 150, 120, 1, 151, 121],
+    [9, 69, 43, 4, 70, 44],
+    [17, 50, 22, 1, 51, 23],
+    [2, 42, 14, 19, 43, 15],
+    // 19
+    [3, 141, 113, 4, 142, 114],
+    [3, 70, 44, 11, 71, 45],
+    [17, 47, 21, 4, 48, 22],
+    [9, 39, 13, 16, 40, 14],
+    // 20
+    [3, 135, 107, 5, 136, 108],
+    [3, 67, 41, 13, 68, 42],
+    [15, 54, 24, 5, 55, 25],
+    [15, 43, 15, 10, 44, 16],
+    // 21
+    [4, 144, 116, 4, 145, 117],
+    [17, 68, 42],
+    [17, 50, 22, 6, 51, 23],
+    [19, 46, 16, 6, 47, 17],
+    // 22
+    [2, 139, 111, 7, 140, 112],
+    [17, 74, 46],
+    [7, 54, 24, 16, 55, 25],
+    [34, 37, 13],
+    // 23
+    [4, 151, 121, 5, 152, 122],
+    [4, 75, 47, 14, 76, 48],
+    [11, 54, 24, 14, 55, 25],
+    [16, 45, 15, 14, 46, 16],
+    // 24
+    [6, 147, 117, 4, 148, 118],
+    [6, 73, 45, 14, 74, 46],
+    [11, 54, 24, 16, 55, 25],
+    [30, 46, 16, 2, 47, 17],
+    // 25
+    [8, 132, 106, 4, 133, 107],
+    [8, 75, 47, 13, 76, 48],
+    [7, 54, 24, 22, 55, 25],
+    [22, 45, 15, 13, 46, 16],
+    // 26
+    [10, 142, 114, 2, 143, 115],
+    [19, 74, 46, 4, 75, 47],
+    [28, 50, 22, 6, 51, 23],
+    [33, 46, 16, 4, 47, 17],
+    // 27
+    [8, 152, 122, 4, 153, 123],
+    [22, 73, 45, 3, 74, 46],
+    [8, 53, 23, 26, 54, 24],
+    [12, 45, 15, 28, 46, 16],
+    // 28
+    [3, 147, 117, 10, 148, 118],
+    [3, 73, 45, 23, 74, 46],
+    [4, 54, 24, 31, 55, 25],
+    [11, 45, 15, 31, 46, 16],
+    // 29
+    [7, 146, 116, 7, 147, 117],
+    [21, 73, 45, 7, 74, 46],
+    [1, 53, 23, 37, 54, 24],
+    [19, 45, 15, 26, 46, 16],
+    // 30
+    [5, 145, 115, 10, 146, 116],
+    [19, 75, 47, 10, 76, 48],
+    [15, 54, 24, 25, 55, 25],
+    [23, 45, 15, 25, 46, 16],
+    // 31
+    [13, 145, 115, 3, 146, 116],
+    [2, 74, 46, 29, 75, 47],
+    [42, 54, 24, 1, 55, 25],
+    [23, 45, 15, 28, 46, 16],
+    // 32
+    [17, 145, 115],
+    [10, 74, 46, 23, 75, 47],
+    [10, 54, 24, 35, 55, 25],
+    [19, 45, 15, 35, 46, 16],
+    // 33
+    [17, 145, 115, 1, 146, 116],
+    [14, 74, 46, 21, 75, 47],
+    [29, 54, 24, 19, 55, 25],
+    [11, 45, 15, 46, 46, 16],
+    // 34
+    [13, 145, 115, 6, 146, 116],
+    [14, 74, 46, 23, 75, 47],
+    [44, 54, 24, 7, 55, 25],
+    [59, 46, 16, 1, 47, 17],
+    // 35
+    [12, 151, 121, 7, 152, 122],
+    [12, 75, 47, 26, 76, 48],
+    [39, 54, 24, 14, 55, 25],
+    [22, 45, 15, 41, 46, 16],
+    // 36
+    [6, 151, 121, 14, 152, 122],
+    [6, 75, 47, 34, 76, 48],
+    [46, 54, 24, 10, 55, 25],
+    [2, 45, 15, 64, 46, 16],
+    // 37
+    [17, 152, 122, 4, 153, 123],
+    [29, 74, 46, 14, 75, 47],
+    [49, 54, 24, 10, 55, 25],
+    [24, 45, 15, 46, 46, 16],
+    // 38
+    [4, 152, 122, 18, 153, 123],
+    [13, 74, 46, 32, 75, 47],
+    [48, 54, 24, 14, 55, 25],
+    [42, 45, 15, 32, 46, 16],
+    // 39
+    [20, 147, 117, 4, 148, 118],
+    [40, 75, 47, 7, 76, 48],
+    [43, 54, 24, 22, 55, 25],
+    [10, 45, 15, 67, 46, 16],
+    // 40
+    [19, 148, 118, 6, 149, 119],
+    [18, 75, 47, 31, 76, 48],
+    [34, 54, 24, 34, 55, 25],
+    [20, 45, 15, 61, 46, 16]
+  ];
+  const qrRSBlock = function(totalCount, dataCount) {
+    const _this2 = {};
+    _this2.totalCount = totalCount;
+    _this2.dataCount = dataCount;
+    return _this2;
+  };
+  const _this = {};
+  const getRsBlockTable = function(typeNumber, errorCorrectionLevel) {
+    switch (errorCorrectionLevel) {
+      case QRErrorCorrectionLevel.L:
+        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 0];
+      case QRErrorCorrectionLevel.M:
+        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 1];
+      case QRErrorCorrectionLevel.Q:
+        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 2];
+      case QRErrorCorrectionLevel.H:
+        return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 3];
+      default:
+        return void 0;
+    }
+  };
+  _this.getRSBlocks = function(typeNumber, errorCorrectionLevel) {
+    const rsBlock = getRsBlockTable(typeNumber, errorCorrectionLevel);
+    if (typeof rsBlock == "undefined") {
+      throw "bad rs block @ typeNumber:" + typeNumber + "/errorCorrectionLevel:" + errorCorrectionLevel;
+    }
+    const length = rsBlock.length / 3;
+    const list2 = [];
+    for (let i2 = 0; i2 < length; i2 += 1) {
+      const count = rsBlock[i2 * 3 + 0];
+      const totalCount = rsBlock[i2 * 3 + 1];
+      const dataCount = rsBlock[i2 * 3 + 2];
+      for (let j = 0; j < count; j += 1) {
+        list2.push(qrRSBlock(totalCount, dataCount));
+      }
+    }
+    return list2;
+  };
+  return _this;
+})();
+var qrBitBuffer = function() {
+  const _buffer = [];
+  let _length = 0;
+  const _this = {};
+  _this.getBuffer = function() {
+    return _buffer;
+  };
+  _this.getAt = function(index) {
+    const bufIndex = Math.floor(index / 8);
+    return (_buffer[bufIndex] >>> 7 - index % 8 & 1) == 1;
+  };
+  _this.put = function(num, length) {
+    for (let i2 = 0; i2 < length; i2 += 1) {
+      _this.putBit((num >>> length - i2 - 1 & 1) == 1);
+    }
+  };
+  _this.getLengthInBits = function() {
+    return _length;
+  };
+  _this.putBit = function(bit) {
+    const bufIndex = Math.floor(_length / 8);
+    if (_buffer.length <= bufIndex) {
+      _buffer.push(0);
+    }
+    if (bit) {
+      _buffer[bufIndex] |= 128 >>> _length % 8;
+    }
+    _length += 1;
+  };
+  return _this;
+};
+var qrNumber = function(data) {
+  const _mode = QRMode.MODE_NUMBER;
+  const _data = data;
+  const _this = {};
+  _this.getMode = function() {
+    return _mode;
+  };
+  _this.getLength = function(buffer) {
+    return _data.length;
+  };
+  _this.write = function(buffer) {
+    const data2 = _data;
+    let i2 = 0;
+    while (i2 + 2 < data2.length) {
+      buffer.put(strToNum(data2.substring(i2, i2 + 3)), 10);
+      i2 += 3;
+    }
+    if (i2 < data2.length) {
+      if (data2.length - i2 == 1) {
+        buffer.put(strToNum(data2.substring(i2, i2 + 1)), 4);
+      } else if (data2.length - i2 == 2) {
+        buffer.put(strToNum(data2.substring(i2, i2 + 2)), 7);
+      }
+    }
+  };
+  const strToNum = function(s) {
+    let num = 0;
+    for (let i2 = 0; i2 < s.length; i2 += 1) {
+      num = num * 10 + chatToNum(s.charAt(i2));
+    }
+    return num;
+  };
+  const chatToNum = function(c) {
+    if ("0" <= c && c <= "9") {
+      return c.charCodeAt(0) - "0".charCodeAt(0);
+    }
+    throw "illegal char :" + c;
+  };
+  return _this;
+};
+var qrAlphaNum = function(data) {
+  const _mode = QRMode.MODE_ALPHA_NUM;
+  const _data = data;
+  const _this = {};
+  _this.getMode = function() {
+    return _mode;
+  };
+  _this.getLength = function(buffer) {
+    return _data.length;
+  };
+  _this.write = function(buffer) {
+    const s = _data;
+    let i2 = 0;
+    while (i2 + 1 < s.length) {
+      buffer.put(
+        getCode(s.charAt(i2)) * 45 + getCode(s.charAt(i2 + 1)),
+        11
+      );
+      i2 += 2;
+    }
+    if (i2 < s.length) {
+      buffer.put(getCode(s.charAt(i2)), 6);
+    }
+  };
+  const getCode = function(c) {
+    if ("0" <= c && c <= "9") {
+      return c.charCodeAt(0) - "0".charCodeAt(0);
+    } else if ("A" <= c && c <= "Z") {
+      return c.charCodeAt(0) - "A".charCodeAt(0) + 10;
+    } else {
+      switch (c) {
+        case " ":
+          return 36;
+        case "$":
+          return 37;
+        case "%":
+          return 38;
+        case "*":
+          return 39;
+        case "+":
+          return 40;
+        case "-":
+          return 41;
+        case ".":
+          return 42;
+        case "/":
+          return 43;
+        case ":":
+          return 44;
+        default:
+          throw "illegal char :" + c;
+      }
+    }
+  };
+  return _this;
+};
+var qr8BitByte = function(data) {
+  const _mode = QRMode.MODE_8BIT_BYTE;
+  const _data = data;
+  const _bytes = qrcode.stringToBytes(data);
+  const _this = {};
+  _this.getMode = function() {
+    return _mode;
+  };
+  _this.getLength = function(buffer) {
+    return _bytes.length;
+  };
+  _this.write = function(buffer) {
+    for (let i2 = 0; i2 < _bytes.length; i2 += 1) {
+      buffer.put(_bytes[i2], 8);
+    }
+  };
+  return _this;
+};
+var qrKanji = function(data) {
+  const _mode = QRMode.MODE_KANJI;
+  const _data = data;
+  const stringToBytes2 = qrcode.stringToBytes;
+  !(function(c, code) {
+    const test = stringToBytes2(c);
+    if (test.length != 2 || (test[0] << 8 | test[1]) != code) {
+      throw "sjis not supported.";
+    }
+  })("友", 38726);
+  const _bytes = stringToBytes2(data);
+  const _this = {};
+  _this.getMode = function() {
+    return _mode;
+  };
+  _this.getLength = function(buffer) {
+    return ~~(_bytes.length / 2);
+  };
+  _this.write = function(buffer) {
+    const data2 = _bytes;
+    let i2 = 0;
+    while (i2 + 1 < data2.length) {
+      let c = (255 & data2[i2]) << 8 | 255 & data2[i2 + 1];
+      if (33088 <= c && c <= 40956) {
+        c -= 33088;
+      } else if (57408 <= c && c <= 60351) {
+        c -= 49472;
+      } else {
+        throw "illegal char at " + (i2 + 1) + "/" + c;
+      }
+      c = (c >>> 8 & 255) * 192 + (c & 255);
+      buffer.put(c, 13);
+      i2 += 2;
+    }
+    if (i2 < data2.length) {
+      throw "illegal char at " + (i2 + 1);
+    }
+  };
+  return _this;
+};
+var byteArrayOutputStream = function() {
+  const _bytes = [];
+  const _this = {};
+  _this.writeByte = function(b) {
+    _bytes.push(b & 255);
+  };
+  _this.writeShort = function(i2) {
+    _this.writeByte(i2);
+    _this.writeByte(i2 >>> 8);
+  };
+  _this.writeBytes = function(b, off, len) {
+    off = off || 0;
+    len = len || b.length;
+    for (let i2 = 0; i2 < len; i2 += 1) {
+      _this.writeByte(b[i2 + off]);
+    }
+  };
+  _this.writeString = function(s) {
+    for (let i2 = 0; i2 < s.length; i2 += 1) {
+      _this.writeByte(s.charCodeAt(i2));
+    }
+  };
+  _this.toByteArray = function() {
+    return _bytes;
+  };
+  _this.toString = function() {
+    let s = "";
+    s += "[";
+    for (let i2 = 0; i2 < _bytes.length; i2 += 1) {
+      if (i2 > 0) {
+        s += ",";
+      }
+      s += _bytes[i2];
+    }
+    s += "]";
+    return s;
+  };
+  return _this;
+};
+var base64EncodeOutputStream = function() {
+  let _buffer = 0;
+  let _buflen = 0;
+  let _length = 0;
+  let _base64 = "";
+  const _this = {};
+  const writeEncoded = function(b) {
+    _base64 += String.fromCharCode(encode(b & 63));
+  };
+  const encode = function(n) {
+    if (n < 0) {
+      throw "n:" + n;
+    } else if (n < 26) {
+      return 65 + n;
+    } else if (n < 52) {
+      return 97 + (n - 26);
+    } else if (n < 62) {
+      return 48 + (n - 52);
+    } else if (n == 62) {
+      return 43;
+    } else if (n == 63) {
+      return 47;
+    } else {
+      throw "n:" + n;
+    }
+  };
+  _this.writeByte = function(n) {
+    _buffer = _buffer << 8 | n & 255;
+    _buflen += 8;
+    _length += 1;
+    while (_buflen >= 6) {
+      writeEncoded(_buffer >>> _buflen - 6);
+      _buflen -= 6;
+    }
+  };
+  _this.flush = function() {
+    if (_buflen > 0) {
+      writeEncoded(_buffer << 6 - _buflen);
+      _buffer = 0;
+      _buflen = 0;
+    }
+    if (_length % 3 != 0) {
+      const padlen = 3 - _length % 3;
+      for (let i2 = 0; i2 < padlen; i2 += 1) {
+        _base64 += "=";
+      }
+    }
+  };
+  _this.toString = function() {
+    return _base64;
+  };
+  return _this;
+};
+var base64DecodeInputStream = function(str2) {
+  const _str = str2;
+  let _pos = 0;
+  let _buffer = 0;
+  let _buflen = 0;
+  const _this = {};
+  _this.read = function() {
+    while (_buflen < 8) {
+      if (_pos >= _str.length) {
+        if (_buflen == 0) {
+          return -1;
+        }
+        throw "unexpected end of file./" + _buflen;
+      }
+      const c = _str.charAt(_pos);
+      _pos += 1;
+      if (c == "=") {
+        _buflen = 0;
+        return -1;
+      } else if (c.match(/^\s$/)) {
+        continue;
+      }
+      _buffer = _buffer << 6 | decode2(c.charCodeAt(0));
+      _buflen += 6;
+    }
+    const n = _buffer >>> _buflen - 8 & 255;
+    _buflen -= 8;
+    return n;
+  };
+  const decode2 = function(c) {
+    if (65 <= c && c <= 90) {
+      return c - 65;
+    } else if (97 <= c && c <= 122) {
+      return c - 97 + 26;
+    } else if (48 <= c && c <= 57) {
+      return c - 48 + 52;
+    } else if (c == 43) {
+      return 62;
+    } else if (c == 47) {
+      return 63;
+    } else {
+      throw "c:" + c;
+    }
+  };
+  return _this;
+};
+var gifImage = function(width, height) {
+  const _width = width;
+  const _height = height;
+  const _data = new Array(width * height);
+  const _this = {};
+  _this.setPixel = function(x2, y, pixel) {
+    _data[y * _width + x2] = pixel;
+  };
+  _this.write = function(out) {
+    out.writeString("GIF87a");
+    out.writeShort(_width);
+    out.writeShort(_height);
+    out.writeByte(128);
+    out.writeByte(0);
+    out.writeByte(0);
+    out.writeByte(0);
+    out.writeByte(0);
+    out.writeByte(0);
+    out.writeByte(255);
+    out.writeByte(255);
+    out.writeByte(255);
+    out.writeString(",");
+    out.writeShort(0);
+    out.writeShort(0);
+    out.writeShort(_width);
+    out.writeShort(_height);
+    out.writeByte(0);
+    const lzwMinCodeSize = 2;
+    const raster = getLZWRaster(lzwMinCodeSize);
+    out.writeByte(lzwMinCodeSize);
+    let offset = 0;
+    while (raster.length - offset > 255) {
+      out.writeByte(255);
+      out.writeBytes(raster, offset, 255);
+      offset += 255;
+    }
+    out.writeByte(raster.length - offset);
+    out.writeBytes(raster, offset, raster.length - offset);
+    out.writeByte(0);
+    out.writeString(";");
+  };
+  const bitOutputStream = function(out) {
+    const _out = out;
+    let _bitLength = 0;
+    let _bitBuffer = 0;
+    const _this2 = {};
+    _this2.write = function(data, length) {
+      if (data >>> length != 0) {
+        throw "length over";
+      }
+      while (_bitLength + length >= 8) {
+        _out.writeByte(255 & (data << _bitLength | _bitBuffer));
+        length -= 8 - _bitLength;
+        data >>>= 8 - _bitLength;
+        _bitBuffer = 0;
+        _bitLength = 0;
+      }
+      _bitBuffer = data << _bitLength | _bitBuffer;
+      _bitLength = _bitLength + length;
+    };
+    _this2.flush = function() {
+      if (_bitLength > 0) {
+        _out.writeByte(_bitBuffer);
+      }
+    };
+    return _this2;
+  };
+  const getLZWRaster = function(lzwMinCodeSize) {
+    const clearCode = 1 << lzwMinCodeSize;
+    const endCode = (1 << lzwMinCodeSize) + 1;
+    let bitLength = lzwMinCodeSize + 1;
+    const table = lzwTable();
+    for (let i2 = 0; i2 < clearCode; i2 += 1) {
+      table.add(String.fromCharCode(i2));
+    }
+    table.add(String.fromCharCode(clearCode));
+    table.add(String.fromCharCode(endCode));
+    const byteOut = byteArrayOutputStream();
+    const bitOut = bitOutputStream(byteOut);
+    bitOut.write(clearCode, bitLength);
+    let dataIndex = 0;
+    let s = String.fromCharCode(_data[dataIndex]);
+    dataIndex += 1;
+    while (dataIndex < _data.length) {
+      const c = String.fromCharCode(_data[dataIndex]);
+      dataIndex += 1;
+      if (table.contains(s + c)) {
+        s = s + c;
+      } else {
+        bitOut.write(table.indexOf(s), bitLength);
+        if (table.size() < 4095) {
+          if (table.size() == 1 << bitLength) {
+            bitLength += 1;
+          }
+          table.add(s + c);
+        }
+        s = c;
+      }
+    }
+    bitOut.write(table.indexOf(s), bitLength);
+    bitOut.write(endCode, bitLength);
+    bitOut.flush();
+    return byteOut.toByteArray();
+  };
+  const lzwTable = function() {
+    const _map = {};
+    let _size = 0;
+    const _this2 = {};
+    _this2.add = function(key) {
+      if (_this2.contains(key)) {
+        throw "dup key:" + key;
+      }
+      _map[key] = _size;
+      _size += 1;
+    };
+    _this2.size = function() {
+      return _size;
+    };
+    _this2.indexOf = function(key) {
+      return _map[key];
+    };
+    _this2.contains = function(key) {
+      return typeof _map[key] != "undefined";
+    };
+    return _this2;
+  };
+  return _this;
+};
+var createDataURL = function(width, height, getPixel) {
+  const gif = gifImage(width, height);
+  for (let y = 0; y < height; y += 1) {
+    for (let x2 = 0; x2 < width; x2 += 1) {
+      gif.setPixel(x2, y, getPixel(x2, y));
+    }
+  }
+  const b = byteArrayOutputStream();
+  gif.write(b);
+  const base64 = base64EncodeOutputStream();
+  const bytes = b.toByteArray();
+  for (let i2 = 0; i2 < bytes.length; i2 += 1) {
+    base64.writeByte(bytes[i2]);
+  }
+  base64.flush();
+  return "data:image/gif;base64," + base64;
+};
+var qrcode_default = qrcode;
+var stringToBytes = qrcode.stringToBytes;
+
+// src/index.mjs
+import { deflateSync } from "node:zlib";
+
+// node_modules/fflate/esm/index.mjs
+import { createRequire } from "module";
+var require2 = createRequire("/");
+var _a;
+var Worker;
+var isMarkedAsUntransferable;
+try {
+  _a = require2("worker_threads"), Worker = _a.Worker, isMarkedAsUntransferable = _a.isMarkedAsUntransferable;
+} catch (e) {
+}
+var u8 = Uint8Array;
+var u16 = Uint16Array;
+var i32 = Int32Array;
+var fleb = new u8([
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  1,
+  1,
+  1,
+  1,
+  2,
+  2,
+  2,
+  2,
+  3,
+  3,
+  3,
+  3,
+  4,
+  4,
+  4,
+  4,
+  5,
+  5,
+  5,
+  5,
+  0,
+  /* unused */
+  0,
+  0,
+  /* impossible */
+  0
+]);
+var fdeb = new u8([
+  0,
+  0,
+  0,
+  0,
+  1,
+  1,
+  2,
+  2,
+  3,
+  3,
+  4,
+  4,
+  5,
+  5,
+  6,
+  6,
+  7,
+  7,
+  8,
+  8,
+  9,
+  9,
+  10,
+  10,
+  11,
+  11,
+  12,
+  12,
+  13,
+  13,
+  /* unused */
+  0,
+  0
+]);
+var clim = new u8([16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]);
+var freb = function(eb, start) {
+  var b = new u16(31);
+  for (var i2 = 0; i2 < 31; ++i2) {
+    b[i2] = start += 1 << eb[i2 - 1];
+  }
+  var r = new i32(b[30]);
+  for (var i2 = 1; i2 < 30; ++i2) {
+    for (var j = b[i2]; j < b[i2 + 1]; ++j) {
+      r[j] = j - b[i2] << 5 | i2;
+    }
+  }
+  return { b, r };
+};
+var _a = freb(fleb, 2);
+var fl = _a.b;
+var revfl = _a.r;
+fl[28] = 258, revfl[258] = 28;
+var _b = freb(fdeb, 0);
+var fd = _b.b;
+var revfd = _b.r;
+var rev = new u16(32768);
+for (i = 0; i < 32768; ++i) {
+  x = (i & 43690) >> 1 | (i & 21845) << 1;
+  x = (x & 52428) >> 2 | (x & 13107) << 2;
+  x = (x & 61680) >> 4 | (x & 3855) << 4;
+  rev[i] = ((x & 65280) >> 8 | (x & 255) << 8) >> 1;
+}
+var x;
+var i;
+var hMap = (function(cd, mb, r) {
+  var s = cd.length;
+  var i2 = 0;
+  var l = new u16(mb);
+  for (; i2 < s; ++i2) {
+    if (cd[i2])
+      ++l[cd[i2] - 1];
+  }
+  var le = new u16(mb);
+  for (i2 = 1; i2 < mb; ++i2) {
+    le[i2] = le[i2 - 1] + l[i2 - 1] << 1;
+  }
+  var co;
+  if (r) {
+    co = new u16(1 << mb);
+    var rvb = 15 - mb;
+    for (i2 = 0; i2 < s; ++i2) {
+      if (cd[i2]) {
+        var sv = i2 << 4 | cd[i2];
+        var r_1 = mb - cd[i2];
+        var v = le[cd[i2] - 1]++ << r_1;
+        for (var m = v | (1 << r_1) - 1; v <= m; ++v) {
+          co[rev[v] >> rvb] = sv;
+        }
+      }
+    }
+  } else {
+    co = new u16(s);
+    for (i2 = 0; i2 < s; ++i2) {
+      if (cd[i2]) {
+        co[i2] = rev[le[cd[i2] - 1]++] >> 15 - cd[i2];
+      }
+    }
+  }
+  return co;
+});
+var flt = new u8(288);
+for (i = 0; i < 144; ++i)
+  flt[i] = 8;
+var i;
+for (i = 144; i < 256; ++i)
+  flt[i] = 9;
+var i;
+for (i = 256; i < 280; ++i)
+  flt[i] = 7;
+var i;
+for (i = 280; i < 288; ++i)
+  flt[i] = 8;
+var i;
+var fdt = new u8(32);
+for (i = 0; i < 32; ++i)
+  fdt[i] = 5;
+var i;
+var flrm = /* @__PURE__ */ hMap(flt, 9, 1);
+var fdrm = /* @__PURE__ */ hMap(fdt, 5, 1);
+var max = function(a) {
+  var m = a[0];
+  for (var i2 = 1; i2 < a.length; ++i2) {
+    if (a[i2] > m)
+      m = a[i2];
+  }
+  return m;
+};
+var bits = function(d, p, m) {
+  var o = p / 8 | 0;
+  return (d[o] | d[o + 1] << 8) >> (p & 7) & m;
+};
+var bits16 = function(d, p) {
+  var o = p / 8 | 0;
+  return (d[o] | d[o + 1] << 8 | d[o + 2] << 16) >> (p & 7);
+};
+var shft = function(p) {
+  return (p + 7) / 8 | 0;
+};
+var slc = function(v, s, e) {
+  if (s == null || s < 0)
+    s = 0;
+  if (e == null || e > v.length)
+    e = v.length;
+  return new u8(v.subarray(s, e));
+};
+var ec = [
+  "unexpected EOF",
+  "invalid block type",
+  "invalid length/literal",
+  "invalid distance",
+  "stream finished",
+  "no stream handler",
+  ,
+  // determined by compression function
+  "no callback",
+  "invalid UTF-8 data",
+  "invalid extra field",
+  "date not in range 1980-2099",
+  "filename too long",
+  "stream finishing",
+  "invalid zip data",
+  // determined by unknown compression method
+  "comment too long"
+];
+var err = function(ind, msg, nt) {
+  var e = new Error(msg || ec[ind]);
+  e.code = ind;
+  if (Error.captureStackTrace)
+    Error.captureStackTrace(e, err);
+  if (!nt)
+    throw e;
+  return e;
+};
+var inflt = function(dat, st, buf, dict) {
+  var sl = dat.length, dl = dict ? dict.length : 0, tbts = sl * 8;
+  var noBuf = !buf, fst = st.i;
+  var resize = noBuf || fst != 2;
+  var final = st.f || 0, pos = st.p || 0, bt = st.b || 0, lm = st.l, dm = st.d, lbt = st.m, dbt = st.n;
+  if (!sl || final && !lm)
+    return noBuf ? new u8(0) : buf.subarray(0, st.b || 0);
+  if (noBuf)
+    buf = new u8(sl * 3);
+  var cbuf = function(l2) {
+    var bl = buf.length;
+    if (l2 > bl) {
+      var nbuf = new u8(Math.max(bl * 2, l2));
+      nbuf.set(buf);
+      buf = nbuf;
+    }
+  };
+  do {
+    if (!lm) {
+      final = bits(dat, pos, 1);
+      var type = bits(dat, pos + 1, 3);
+      pos += 3;
+      if (!type) {
+        var s = shft(pos) + 4, l = dat[s - 4] | dat[s - 3] << 8, t = s + l;
+        if (t > sl) {
+          if (fst)
+            err(0);
+          break;
+        }
+        if (resize)
+          cbuf(bt + l);
+        buf.set(dat.subarray(s, Math.min(t, s + buf.length - bt)), bt);
+        st.b = bt += l, st.p = pos = t * 8, st.f = final;
+        continue;
+      } else if (type == 1)
+        lm = flrm, dm = fdrm, lbt = 9, dbt = 5;
+      else if (type == 2) {
+        var hLit = bits(dat, pos, 31) + 257, hcLen = bits(dat, pos + 10, 15) + 4;
+        var tl = hLit + bits(dat, pos + 5, 31) + 1;
+        pos += 14;
+        var ldt = new u8(tl);
+        var clt = new u8(19);
+        for (var i2 = 0; i2 < hcLen; ++i2) {
+          clt[clim[i2]] = bits(dat, pos + i2 * 3, 7);
+        }
+        pos += hcLen * 3;
+        var clb = max(clt), clbmsk = (1 << clb) - 1;
+        var clm = hMap(clt, clb, 1);
+        for (var i2 = 0; i2 < tl; ) {
+          var r = clm[bits(dat, pos, clbmsk)];
+          pos += r & 15;
+          var s = r >> 4;
+          if (s < 16) {
+            ldt[i2++] = s;
+          } else {
+            var c = 0, n = 0;
+            if (s == 16)
+              n = 3 + bits(dat, pos, 3), pos += 2, c = ldt[i2 - 1];
+            else if (s == 17)
+              n = 3 + bits(dat, pos, 7), pos += 3;
+            else if (s == 18)
+              n = 11 + bits(dat, pos, 127), pos += 7;
+            while (n--)
+              ldt[i2++] = c;
+          }
+        }
+        var lt = ldt.subarray(0, hLit), dt = ldt.subarray(hLit);
+        lbt = max(lt);
+        dbt = max(dt);
+        lm = hMap(lt, lbt, 1);
+        dm = hMap(dt, dbt, 1);
+      } else
+        err(1);
+      if (pos > tbts) {
+        if (fst)
+          err(0);
+        break;
+      }
+    }
+    if (resize)
+      cbuf(bt + 131072);
+    var lms = (1 << lbt) - 1, dms = (1 << dbt) - 1;
+    var lpos = pos;
+    for (; ; lpos = pos) {
+      var c = lm[bits16(dat, pos) & lms], sym = c >> 4;
+      pos += c & 15;
+      if (pos > tbts) {
+        if (fst)
+          err(0);
+        break;
+      }
+      if (!c)
+        err(2);
+      if (sym < 256)
+        buf[bt++] = sym;
+      else if (sym == 256) {
+        lpos = pos, lm = null;
+        break;
+      } else {
+        var add = sym - 254;
+        if (sym > 264) {
+          var i2 = sym - 257, b = fleb[i2];
+          add = bits(dat, pos, (1 << b) - 1) + fl[i2];
+          pos += b;
+        }
+        var d = dm[bits16(dat, pos) & dms], dsym = d >> 4;
+        if (!d)
+          err(3);
+        pos += d & 15;
+        var dt = fd[dsym];
+        if (dsym > 3) {
+          var b = fdeb[dsym];
+          dt += bits16(dat, pos) & (1 << b) - 1, pos += b;
+        }
+        if (pos > tbts) {
+          if (fst)
+            err(0);
+          break;
+        }
+        if (resize)
+          cbuf(bt + 131072);
+        var end = bt + add;
+        if (bt < dt) {
+          var shift = dl - dt, dend = Math.min(dt, end);
+          if (shift + bt < 0)
+            err(3);
+          for (; bt < dend; ++bt)
+            buf[bt] = dict[shift + bt];
+        }
+        for (; bt < end; ++bt)
+          buf[bt] = buf[bt - dt];
+      }
+    }
+    st.l = lm, st.p = lpos, st.b = bt, st.f = final;
+    if (lm)
+      final = 1, st.m = lbt, st.d = dm, st.n = dbt;
+  } while (!final && (resize || bt < buf.length));
+  return bt != buf.length && noBuf ? slc(buf, 0, bt) : buf.subarray(0, bt);
+};
+var et = /* @__PURE__ */ new u8(0);
+var b2 = function(d, b) {
+  return d[b] | d[b + 1] << 8;
+};
+var b4 = function(d, b) {
+  return (d[b] | d[b + 1] << 8 | d[b + 2] << 16 | d[b + 3] << 24) >>> 0;
+};
+var b8 = function(d, b) {
+  return b4(d, b) + b4(d, b + 4) * 4294967296;
+};
+function inflateSync(data, opts) {
+  return inflt(data, { i: 2 }, opts && opts.out, opts && opts.dictionary);
+}
+var td = typeof TextDecoder != "undefined" && /* @__PURE__ */ new TextDecoder();
+var tds = 0;
+try {
+  td.decode(et, { stream: true });
+  tds = 1;
+} catch (e) {
+}
+var dutf8 = function(d) {
+  for (var r = "", i2 = 0; ; ) {
+    var c = d[i2++];
+    var eb = (c > 127) + (c > 223) + (c > 239);
+    if (i2 + eb > d.length)
+      return { s: r, r: slc(d, i2 - 1) };
+    if (!eb)
+      r += String.fromCharCode(c);
+    else if (eb == 3) {
+      c = ((c & 15) << 18 | (d[i2++] & 63) << 12 | (d[i2++] & 63) << 6 | d[i2++] & 63) - 65536, r += String.fromCharCode(55296 | c >> 10, 56320 | c & 1023);
+    } else if (eb & 1)
+      r += String.fromCharCode((c & 31) << 6 | d[i2++] & 63);
+    else
+      r += String.fromCharCode((c & 15) << 12 | (d[i2++] & 63) << 6 | d[i2++] & 63);
+  }
+};
+function strFromU8(dat, latin1) {
+  if (latin1) {
+    var r = "";
+    for (var i2 = 0; i2 < dat.length; i2 += 16384)
+      r += String.fromCharCode.apply(null, dat.subarray(i2, i2 + 16384));
+    return r;
+  } else if (td) {
+    return td.decode(dat);
+  } else {
+    var _a2 = dutf8(dat), s = _a2.s, r = _a2.r;
+    if (r.length)
+      err(8);
+    return s;
+  }
+}
+var slzh = function(d, b) {
+  return b + 30 + b2(d, b + 26) + b2(d, b + 28);
+};
+var dzs = function(d, u, c) {
+  return u ? strFromU8(d) : c ? c(d) : strFromU8(d, true);
+};
+var rzd = function(e) {
+  return new Date((e >> 25) + 1980, (e >> 21 & 15) - 1, e >> 16 & 31, e >> 11 & 31, e >> 5 & 63, (e & 31) << 1);
+};
+var zh = function(d, b, c) {
+  var fnl = b2(d, b + 28), efl = b2(d, b + 30), fn = dzs(d.subarray(b + 46, b + 46 + fnl), b2(d, b + 8) & 2048, c), es = b + 46 + fnl;
+  var _a2 = z64hs(d, es, efl, b4(d, b + 20), b4(d, b + 24), b4(d, b + 42)), sc = _a2[0], su = _a2[1], off = _a2[2];
+  return [b2(d, b + 10), rzd(b4(d, b + 12)), sc, su, fn, es + efl + b2(d, b + 32), b4(d, b + 38), off];
+};
+var z64hs = function(d, b, l, sc, su, off) {
+  var nsc = sc == 4294967295, nsu = su == 4294967295, noff = off == 4294967295, e = b + l;
+  var nf = nsc + nsu + noff;
+  if (nf) {
+    for (; b + 4 < e; b += 4 + b2(d, b + 2)) {
+      if (b2(d, b) == 1) {
+        return [
+          nsc ? b8(d, b + 4 + 8 * nsu) : sc,
+          nsu ? b8(d, b + 4) : su,
+          noff ? b8(d, b + 4 + 8 * (nsu + nsc)) : off,
+          1
+        ];
+      }
+    }
+  }
+  return [sc, su, off, 0];
+};
+function unzipSync(data, opts) {
+  var files = /* @__PURE__ */ Object.create(null);
+  var l = data.length;
+  var e = l - 22;
+  for (; b4(data, e) != 101010256; --e) {
+    if (e < 0 || l - e > 65558)
+      err(13);
+  }
+  ;
+  var c = b2(data, e + 8);
+  var o = b4(data, e + 16);
+  if (b4(data, e - 20) == 117853008) {
+    var ze = b8(data, e - 12);
+    if (b4(data, ze) == 101075792) {
+      c = b4(data, ze + 32);
+      o = b8(data, ze + 48);
+    }
+  }
+  if (!c)
+    return files;
+  var fltr = opts && opts.filter;
+  var fnd = opts && opts.filenameDecoder;
+  for (var i2 = 0; i2 < c; ++i2) {
+    var _a2 = zh(data, o, fnd), c_1 = _a2[0], mtm = _a2[1], sc = _a2[2], su = _a2[3], fn = _a2[4], no = _a2[5], ea = _a2[6], off = _a2[7], b = slzh(data, off);
+    o = no;
+    if (o > l || b + sc > l || c_1 == 8 && su > sc * 1032)
+      err(13);
+    if (!fltr || fltr({
+      name: fn,
+      compression: c_1,
+      mtime: mtm,
+      attrs: ea,
+      size: sc,
+      originalSize: su
+    })) {
+      if (!c_1)
+        files[fn] = slc(data, b, b + sc);
+      else if (c_1 == 8)
+        files[fn] = inflateSync(data.subarray(b, b + sc), { out: new u8(su) });
+      else
+        err(14, "unknown compression type " + c_1);
+    }
+  }
+  return files;
+}
+
+// src/core.mjs
+function parseAmount(s) {
+  const t = String(s ?? "").replace(/[€\s\u00a0']|EUR/gi, "");
+  if (!/^\d[\d.,]*$/.test(t)) return null;
+  const dot = t.lastIndexOf("."), comma = t.lastIndexOf(","), dec = Math.max(dot, comma);
+  let whole = t, rest = "";
+  if (dec >= 0) {
+    const after = t.slice(dec + 1), both = dot >= 0 && comma >= 0;
+    if (after.length <= 2 || both && after.length !== 3) {
+      whole = t.slice(0, dec);
+      rest = after;
+    }
+    if (rest.length > 2) return null;
+  }
+  const groups = whole.split(/[.,]/);
+  if (groups.length > 1 && !(groups[0].length >= 1 && groups[0].length <= 3 && groups.slice(1).every((g) => g.length === 3))) return null;
+  const cent2 = Number(groups.join("") || "0") * 100 + Number((rest + "00").slice(0, 2));
+  return Number.isSafeInteger(cent2) && cent2 >= 1 && cent2 <= 99999999999 ? cent2 : null;
+}
+var signed = (s) => {
+  const t = String(s ?? "").trim();
+  const neg = /^[-−(]|-$/.test(t);
+  const c = parseAmount(t.replace(/^[+\-−(]+|[)\-]+$/g, ""));
+  return c === null ? null : neg ? -c : c;
+};
+var cleanIban = (s) => String(s ?? "").replace(/[\s.-]/g, "").toUpperCase();
+var prettyIban = (s) => cleanIban(s).replace(/(.{4})(?=.)/g, "$1 ");
+var mod97 = (s) => {
+  let r = 0;
+  for (const c of s) {
+    const v = parseInt(c, 36);
+    r = (v > 9 ? r * 100 + v : r * 10 + v) % 97;
+  }
+  return r;
+};
+var SEPA = { AD: 24, AL: 28, AT: 20, BE: 16, BG: 22, CH: 21, CY: 28, CZ: 24, DE: 22, DK: 18, EE: 20, ES: 24, FI: 18, FR: 27, GB: 22, GI: 23, GR: 27, HR: 21, HU: 28, IE: 22, IS: 26, IT: 27, LI: 21, LT: 20, LU: 20, LV: 21, MC: 27, MD: 24, ME: 22, MK: 19, MT: 31, NL: 18, NO: 15, PL: 28, PT: 25, RO: 24, RS: 22, SE: 24, SI: 19, SK: 24, SM: 27, VA: 22 };
+function checkIban(s) {
+  const i2 = cleanIban(s);
+  if (!i2) return "empty";
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]+$/.test(i2)) return "format";
+  const len = SEPA[i2.slice(0, 2)];
+  if (!len) return "country";
+  if (i2.length !== len) return "length";
+  return mod97(i2.slice(4) + i2.slice(0, 4)) === 1 ? "ok" : "checksum";
+}
+function makeRf(core) {
+  const k = String(core).toUpperCase();
+  return `RF${String(98 - mod97(k + "RF00")).padStart(2, "0")}${k}`;
+}
+function validRf(ref) {
+  const r = String(ref ?? "").replace(/[\s.-]/g, "").toUpperCase();
+  return /^RF\d{2}[0-9A-Z]{1,21}$/.test(r) && mod97(r.slice(4) + r.slice(0, 4)) === 1;
+}
+var prettyRf = (r) => r.replace(/(.{4})(?=.)/g, "$1 ");
+function randomRf(random = globalThis.crypto) {
+  return makeRf([...random.getRandomValues(new Uint8Array(12))].map((x2) => x2 % 10).join(""));
+}
+function findRf(text2) {
+  const out = [];
+  for (const m of String(text2 ?? "").toUpperCase().matchAll(/R\s?F((?:[ .\-/]?\d){14})(?!\d)/g)) {
+    const r = "RF" + m[1].replace(/\D/g, "");
+    if (validRf(r) && !out.includes(r)) out.push(r);
+  }
+  return out;
+}
+var clip = (s, n) => String(s ?? "").replace(/[\r\n\t]+/g, " ").replace(/ {2,}/g, " ").trim().slice(0, n);
+var NOT_EEA = /* @__PURE__ */ new Set(["AD", "AL", "CH", "GB", "GI", "MC", "MD", "ME", "MK", "RS", "SM", "VA"]);
+var needsBic = (iban) => NOT_EEA.has(cleanIban(iban).slice(0, 2));
+var isBic = (s) => /^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(s);
+function epc(b) {
+  const lines = ["BCD", "002", "1", "SCT", b.bic || "", b.name, b.iban, b.cent ? `EUR${Math.floor(b.cent / 100)}.${String(b.cent % 100).padStart(2, "0")}` : "", "", "", b.ref || ""];
+  while (lines.at(-1) === "") lines.pop();
+  const p = lines.join("\n");
+  if (new TextEncoder().encode(p).length > 331) throw new Error("too_long");
+  return p;
+}
+function parseEpc(payload) {
+  const r = String(payload ?? "").replace(/\r\n?/g, "\n").split("\n").map((x2) => x2.trim());
+  if (r[0] !== "BCD" || r[3] !== "SCT") return null;
+  const m = /^EUR(\d+(?:\.\d{1,2})?)$/.exec(r[7] || "");
+  return { name: r[5] || "", iban: cleanIban(r[6]), ...r[4] && { bic: r[4] }, cent: m ? Math.round(Number(m[1]) * 100) : null, ref: r[9] || r[10] || "" };
+}
+function isoDate(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s) || (() => {
+    const k = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/.exec(String(s).trim());
+    return k && [0, k[3], k[2].padStart(2, "0"), k[1].padStart(2, "0")];
+  })();
+  if (!m) return "";
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3] ? `${m[1]}-${m[2]}-${m[3]}` : "";
+}
+function bankDate(s) {
+  const t = String(s ?? "").trim().split(/[ T]/)[0];
+  const k = /^(\d{4})(\d{2})(\d{2})$/.exec(t), j = /^(\d{1,2}[./-]\d{1,2}[./-])(\d{2})$/.exec(t);
+  return isoDate(k ? `${k[1]}-${k[2]}-${k[3]}` : j ? `${j[1]}20${j[2]}` : t) || t;
+}
+function parseCsv(text2, sep) {
+  const t = String(text2).replace(/^\ufeff/, "");
+  if (!sep) {
+    const head = t.split(/\r?\n/, 1)[0];
+    sep = [";", ",", "	"].map((s) => [head.split(s).length, s]).sort((a, b) => b[0] - a[0])[0][1];
+  }
+  const rows = [[]];
+  let cell = "", q = false;
+  for (let i2 = 0; i2 < t.length; i2++) {
+    const c = t[i2];
+    if (q) {
+      if (c === '"') {
+        if (t[i2 + 1] === '"') {
+          cell += '"';
+          i2++;
+        } else q = false;
+      } else cell += c;
+    } else if (c === '"' && !cell) q = true;
+    else if (c === sep) {
+      rows.at(-1).push(cell);
+      cell = "";
+    } else if (c === "\n") {
+      rows.at(-1).push(cell.replace(/\r$/, ""));
+      cell = "";
+      rows.push([]);
+    } else cell += c;
+  }
+  rows.at(-1).push(cell.replace(/\r$/, ""));
+  return rows.filter((r) => r.some((x2) => x2.trim()));
+}
+var NUMBER = /^[+\-−(]?\s?\d[\d.,' ]*[)-]?(\s?EUR|\s?€)?$/;
+var OUT = /^(af|afschrijving(en)?|debet|debit|d|s|soll|dbit|out|lastschrift)$/i;
+function heading(rows, at) {
+  const head = rows[at].map((k) => k.trim().toLowerCase()), find = (re) => head.findIndex((k) => re.test(k));
+  if (head.length < 2) return null;
+  let amount = find(/^(bedrag|amount|betrag|transactiebedrag|montant|importe|importo|umsatz(?!typ|art|anz))/);
+  if (amount < 0) amount = find(/bedrag|amount|betrag/);
+  const c = {
+    amount,
+    credit: find(/^(credit|crédit|haben|gutschrift|bijschrijving|paid in|money in)\b(?!.*debit)/),
+    debit: find(/^(debit|débit|debet|soll|belastung|afschrijving|paid out|money out)\b(?!.*credit)/),
+    dir: find(/af ?\/? ?bij|debit ?\/? ?credit|credit ?\/? ?deb[ie]t|soll ?\/ ?haben|^dc$|direction/),
+    date: find(/datum|date|buchung(stag)?$/),
+    state: find(/^(status|state|info)$/),
+    ccy: head.flatMap((k, i2) => /^(currency|valuta|valutacode|munt|muntsoort|devise|devies|w.{1,2}hrung)$/.test(k) ? [i2] : [])
+  };
+  const cols = c.amount >= 0 ? [c.amount] : c.credit >= 0 ? [c.credit, c.debit].filter((i2) => i2 >= 0) : [];
+  return cols.length && rows.slice(at + 1, at + 6).some((r) => cols.some((i2) => NUMBER.test((r[i2] || "").trim()))) ? c : null;
+}
+function headless(rows) {
+  const r = rows[0], cents = (s) => Math.round(Number(String(s).replace(/\.(?=\d{3}\b)/g, "").replace(",", ".")) * 100);
+  if (r.length >= 7 && /^(debet|credit)$/i.test(r[3]) && NUMBER.test(r[2])) return { amount: 2, dir: 3, date: 0 };
+  if (r.length >= 17 && /^[A-Z]{3}$/.test(r[7]) && /^[A-Z]{3}$/.test(r[9]) && NUMBER.test(r[10])) return { amount: 10, date: 0, ccy: [9] };
+  if (r.length >= 8 && /^[A-Z]{3}$/.test(r[1]) && /^\d{8}$/.test(r[2]) && cents(r[4]) - cents(r[3]) === cents(r[6])) return { amount: 6, date: 2, ccy: [1] };
+  return null;
+}
+function csvRows(text2) {
+  let best = null;
+  for (const sep of [";", ",", "	"]) {
+    const rows2 = parseCsv(text2, sep);
+    for (let i2 = 0; i2 < Math.min(rows2.length, 40); i2++) {
+      const c2 = heading(rows2, i2);
+      if (c2) {
+        if (!best || rows2[i2].length > best.width) best = { c: c2, rows: rows2.slice(i2 + 1), width: rows2[i2].length };
+        break;
+      }
+    }
+    if (!best && rows2.length) {
+      const c2 = headless(rows2);
+      if (c2) best = { c: c2, rows: rows2, width: 0 };
+    }
+  }
+  if (!best) throw new Error("columns");
+  const { c, rows } = best, cell = (r, i2) => i2 >= 0 ? (r[i2] || "").trim() : "";
+  return rows.flatMap((r) => {
+    let cent2 = c.amount >= 0 ? signed(cell(r, c.amount)) : null;
+    if (c.amount < 0) {
+      const plus = signed(cell(r, c.credit)), min = signed(cell(r, c.debit));
+      cent2 = plus ? Math.abs(plus) : min ? -Math.abs(min) : null;
+    }
+    if (cent2 !== null && OUT.test(cell(r, c.dir ?? -1))) cent2 = -Math.abs(cent2);
+    if (cent2 === null || /vorgemerkt|pending|revert|declined|failed|geweigerd|refus/i.test(cell(r, c.state ?? -1))) return [];
+    if ((c.ccy || []).some((i2) => /^[A-Z]{3}$/.test(cell(r, i2)) && cell(r, i2) !== "EUR")) return [];
+    return [{ cent: cent2, text: r.join(" ").replace(/\s+/g, " ").trim(), date: bankDate(cell(r, c.date ?? -1)) }];
+  });
+}
+var ent = (s) => s.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d)).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+var tidy = (s) => ent(s).replace(/\s+/g, " ").trim();
+var first = (x2, re) => {
+  const m = re.exec(x2);
+  return m ? tidy(m[1]) : "";
+};
+var every = (x2, re) => [...x2.matchAll(re)].map((m) => tidy(m[1])).filter(Boolean);
+var part = (x2, tag) => (new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(x2) || [])[1] || "";
+function camtRows(xml) {
+  const x2 = String(xml).replace(/<!--[\s\S]*?-->/g, "").replace(/<(\/?)[A-Za-z0-9_]+:/g, "<$1");
+  if (!/<BkToCstmr(Stmt|AcctRpt|DbtCdtNtfctn)>/.test(x2)) throw new Error("camt");
+  const rows = [], accounts = /* @__PURE__ */ new Set();
+  for (const [, , st] of x2.matchAll(/<(Stmt|Rpt|Ntfctn)>([\s\S]*?)<\/\1>/g)) {
+    const acc = part(st.split("<Ntry>")[0], "Acct"), account = first(acc, /<IBAN>([^<]+)</) || first(acc, /<Othr>\s*<Id>([^<]+)</);
+    if (account) accounts.add(account);
+    for (const [, n] of st.matchAll(/<Ntry>([\s\S]*?)<\/Ntry>/g)) {
+      const head = n.split("<NtryDtls>")[0], date = (t) => first(part(head, t), /<(?:Dt|DtTm)>\s*([\d-]{10})/);
+      const reversal = /<RvslInd>\s*(true|1)\s*</.test(head), open = /PDNG|INFO/.test(part(head, "Sts")), parts2 = [...n.matchAll(/<TxDtls>([\s\S]*?)<\/TxDtls>/g)].map((m) => m[1]);
+      const money = (s) => {
+        const m = /<Amt Ccy="([A-Z]{3})">\s*([\d.]+)\s*</.exec(s);
+        return m && { ccy: m[1], cent: Math.round(Number(m[2]) * 100) };
+      };
+      const whole = money(head);
+      if (!whole) continue;
+      const each = parts2.map(money), split = parts2.length > 1 && each.every((b) => b && b.ccy === whole.ccy) && each.reduce((a, b) => a + b.cent, 0) === whole.cent;
+      (split ? parts2 : [parts2.length === 1 ? parts2[0] : n]).forEach((d, i2) => {
+        const out = /<CdtDbtInd>\s*DBIT/.test(head), b = split ? each[i2] : whole, other = part(d, out ? "Cdtr" : "Dbtr");
+        const text2 = [...every(d, /<Ustrd>([^<]*)</g), ...every(d, /<CdtrRefInf>[\s\S]*?<Ref>([^<]*)</g)];
+        rows.push({
+          date: date("BookgDt"),
+          value: date("ValDt"),
+          cent: out ? -b.cent : b.cent,
+          ccy: b.ccy,
+          name: first(other, /<Nm>([^<]+)</),
+          iban: first(part(d, out ? "CdtrAcct" : "DbtrAcct"), /<IBAN>([^<]+)</),
+          text: text2.join(" ") || first(n, /<AddtlNtryInf>([^<]*)</),
+          ref: every(d, /<EndToEndId>([^<]*)</g).filter((r) => r !== "NOTPROVIDED").join(" "),
+          account,
+          status: reversal ? "reversal" : open ? "pending" : ""
+        });
+      });
+    }
+  }
+  return { rows, accounts: [...accounts] };
+}
+function mt940Rows(text2) {
+  const t = String(text2).replace(/\r\n?/g, "\n");
+  if (!/^:?\s*:61:/m.test(t) && !/^:6[02][FM]:/m.test(t)) throw new Error("mt940");
+  const rows = [], accounts = /* @__PURE__ */ new Set();
+  let account = "", ccy = "EUR", row = null;
+  for (const [, tag, raw] of t.matchAll(/^:(\d{2}[A-Z]?):([\s\S]*?)(?=\n:\d{2}[A-Z]?:|\n-\}?|(?![\s\S]))/gm)) {
+    if (tag === "25") {
+      const line = raw.split("\n")[0].trim(), i2 = (/[A-Z]{2}\d{2}[A-Z0-9]{11,30}/.exec(line) || [""])[0].slice(0, SEPA[(/[A-Z]{2}(?=\d{2}[A-Z0-9]{11})/.exec(line) || [])[0]] || 34);
+      account = i2 || line.replace(/\s?[A-Z]{3}$/, "");
+      accounts.add(account);
+      row = null;
+    } else if (/^60[FM]$/.test(tag)) {
+      ccy = (/^[CD]\d{6}([A-Z]{3})/.exec(raw) || [0, ccy])[1];
+      row = null;
+    } else if (tag === "61") {
+      const m = /^(\d{2})(\d{2})(\d{2})(\d{4})?(R?[CD])[A-Z]?(\d[\d ]*(?:,\d*)?)\s?[A-Z][A-Z0-9]{2,3}([^\n]*)/.exec(raw.trim());
+      if (!m) {
+        row = null;
+        continue;
+      }
+      const value = `20${m[1]}-${m[2]}-${m[3]}`, plus = m[5] === "C" || m[5] === "RD", [heel, dec = ""] = m[6].replace(/ /g, "").split(",");
+      let year = 2e3 + +m[1];
+      if (m[4]) {
+        const diff = +m[4].slice(0, 2) - +m[2];
+        year += diff > 6 ? -1 : diff < -6 ? 1 : 0;
+      }
+      const cent2 = +heel * 100 + +(dec + "00").slice(0, 2);
+      row = { date: m[4] ? `${year}-${m[4].slice(0, 2)}-${m[4].slice(2)}` : value, value, cent: plus ? cent2 : -cent2, ccy, name: "", iban: "", text: "", ref: m[7].split("//")[0].trim().replace(/^(NONREF|EREF\+?|PREF|MARF|KREF\+?)$/i, ""), account, status: m[5][0] === "R" ? "reversal" : "" };
+      rows.push(row);
+    } else if (tag === "86" && row) {
+      Object.assign(row, mt86(raw, row.ref));
+      row = null;
+    }
+  }
+  return { rows, accounts: [...accounts] };
+}
+function mt86(raw, ref) {
+  let flat = raw.replace(/\n/g, "");
+  if (/^\d{3}.*>2\d/.test(flat)) flat = flat.replace(/>(\d\d)/g, "?$1");
+  const ibanIn = (s) => (s.toUpperCase().match(/\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/g) || []).find((i2) => checkIban(i2) === "ok") || "";
+  if (/\?[23]\d/.test(flat)) {
+    const f = Object.fromEntries(flat.split("?").slice(1).map((s) => [s.slice(0, 2), s.slice(2)])), join2 = (a, b) => Array.from({ length: b - a + 1 }, (_, i2) => f[a + i2] || "").join("");
+    const text2 = join2(20, 29) + join2(60, 63), sub = (k) => (new RegExp(`${k}\\+(.*?)(?=(?:EREF|KREF|MREF|CRED|DEBT|SVWZ|ABWA|IBAN|BIC)\\+|$)`).exec(text2) || [])[1];
+    return { name: tidy((f[32] || "") + (f[33] || "")), iban: ibanIn(f[31] || "") || ibanIn(text2), text: tidy(sub("SVWZ") ?? text2), ref: tidy(sub("EREF") || ref).replace(/^NOTPROVIDED$/i, "") };
+  }
+  if (/\/(NAME|REMI|IBAN|EREF|CNTP)\//.test(flat)) {
+    const sub = (k) => (new RegExp(`/${k}/(.*?)(?=/(?:TRTP|TYPE|RTYP|CNTP|NAME|REMI|IBAN|BIC|EREF|MARF|CSID|ORDP|BENM|ID|ISDT|TRCD|PURP|ADDR|SVCL|SWOC|SWOD|ULTD|ULTC|ULTB|CRDTRREFTP|CRDTRREF|OCMT|PREF|KREF)/|$)`).exec(flat) || [])[1]?.replace(/\/+$/, "") || "";
+    const cntp = sub("CNTP").split("/");
+    return { name: tidy(sub("NAME") || cntp[2] || ""), iban: ibanIn(sub("IBAN") || cntp[0]) || ibanIn(flat), text: tidy(sub("REMI").replace(/^(USTD|STRD)\/\/|^STRD\/CUR\//, "")) || tidy(flat), ref: tidy(sub("EREF") || ref).replace(/^NOTPROVIDED$/i, "") };
+  }
+  return { iban: ibanIn(flat), text: tidy(raw.replace(/\n/g, " ")) };
+}
+function decode(bytes) {
+  if (typeof bytes === "string") return bytes;
+  const own = /encoding=["']([\w-]+)/i.exec(new TextDecoder("latin1").decode(bytes.subarray(0, 120)));
+  if (own) try {
+    return new TextDecoder(own[1]).decode(bytes);
+  } catch {
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder("windows-1252").decode(bytes);
+  }
+}
+var received = (rows) => rows.filter((r) => r.cent > 0 && r.ccy === "EUR" && !r.status).map((r) => ({ cent: r.cent, text: [r.name, r.iban, r.text, r.ref].filter(Boolean).join(" "), date: r.date || r.value }));
+function statementRows(input) {
+  const text2 = decode(input);
+  for (const [format, read] of [["camt", camtRows], ["mt940", mt940Rows]]) {
+    try {
+      return { format, ...read(text2) };
+    } catch {
+    }
+  }
+  throw new Error("format");
+}
+function readBankFile(input) {
+  const text2 = decode(input);
+  try {
+    const { format, rows: rows2 } = statementRows(text2);
+    return { format, count: rows2.length, credits: received(rows2) };
+  } catch {
+  }
+  const rows = csvRows(text2);
+  return { format: "csv", count: rows.length, credits: rows.filter((r) => r.cent > 0) };
+}
+function match(open, credits) {
+  const out = [], rest = [], used = /* @__PURE__ */ new Set(), flat = (s) => String(s).toUpperCase().replace(/[^A-Z0-9]/g, "");
+  for (const b of open) {
+    const rf = validRf(b.ref) ? flat(b.ref) : "", key = flat(b.ref ?? "");
+    const own = !rf && key.length >= 5 && new RegExp((/^\d/.test(key) ? "(?<!\\d)" : "") + [...key].join("[^A-Z0-9]*") + (/\d$/.test(key) ? "(?!\\d)" : ""));
+    const hits = credits.filter((c) => rf ? findRf(c.text).includes(rf) || flat(c.text).includes(rf) : own && own.test(String(c.text).toUpperCase()));
+    const sum = hits.reduce((a, c) => a + c.cent, 0);
+    if (hits.length) hits.forEach((c) => used.add(c)), out.push({ id: b.id, status: sum === b.cent ? "paid" : "check", got: sum, date: hits.at(-1).date, text: hits.at(-1).text });
+    else rest.push(b);
+  }
+  for (const b of rest) {
+    const same = credits.filter((c) => c.cent === b.cent && !used.has(c));
+    if (same.length) out.push({ id: b.id, status: "maybe", got: b.cent, date: same.length === 1 ? same[0].date : "", text: same.length === 1 ? same[0].text : "" });
+  }
+  const at = new Map(open.map((b, i2) => [b.id, i2]));
+  return out.sort((x2, y) => at.get(x2.id) - at.get(y.id));
+}
+
+// src/index.mjs
+var IBAN_ERROR = { empty: "IBAN is missing", format: "This is not an IBAN", country: "IBAN is not from a SEPA country", length: "IBAN has the wrong length for its country", checksum: "IBAN check digits are wrong: there is a typing mistake in it" };
+function createPayment({ name, iban, amount, reference = "", bic = "" }) {
+  const state = checkIban(iban), who = clip(name, 70), open = amount === null, cent2 = open ? null : parseAmount(typeof amount === "number" ? amount.toFixed(2) : amount), swift = String(bic ?? "").replace(/\s/g, "").toUpperCase();
+  if (state !== "ok") throw new Error(IBAN_ERROR[state]);
+  if (!who) throw new Error("Name of the receiver is missing");
+  if (!open && !cent2) throw new Error("Amount must be between 0.01 and 999999999.99 euro");
+  if (swift ? !isBic(swift) : needsBic(iban)) throw new Error(swift ? "This is not a BIC: it has 8 or 11 characters" : `Accounts in ${cleanIban(iban).slice(0, 2)} need the BIC of the bank in the code`);
+  const b = { name: who, iban: cleanIban(iban), bic: swift, cent: cent2, ref: clip(reference, 140) };
+  return { name: b.name, iban: b.iban, bic: swift, cent: cent2, reference: b.ref, payload: epc(b) };
+}
+var matrix = (text2) => {
+  const q = qrcode_default(0, "M");
+  q.addData(unescape(encodeURIComponent(text2)), "Byte");
+  q.make();
+  return q;
+};
+function qrPng(payload, scale = 8) {
+  const q = matrix(payload), n = q.getModuleCount(), size = (n + 8) * scale, line = Math.ceil(size / 8), raw = Buffer.alloc((line + 1) * size, 255);
+  for (let y = 0; y < size; y++) {
+    raw[y * (line + 1)] = 0;
+    for (let x2 = 0; x2 < size; x2++) {
+      const r = Math.floor(y / scale) - 4, c = Math.floor(x2 / scale) - 4;
+      if (r >= 0 && c >= 0 && r < n && c < n && q.isDark(r, c)) raw[y * (line + 1) + 1 + (x2 >> 3)] &= ~(128 >> (x2 & 7));
+    }
+  }
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]), out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc(body), body.length + 4);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(size);
+  head.writeUInt32BE(size, 4);
+  head[8] = 1;
+  return Buffer.concat([Buffer.from("PNG\r\n\n", "latin1"), chunk("IHDR", head), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+function crc(b) {
+  let c = ~0;
+  for (const v of b) {
+    c ^= v;
+    for (let k = 0; k < 8; k++) c = c & 1 ? c >>> 1 ^ 3988292384 : c >>> 1;
+  }
+  return ~c >>> 0;
+}
+var parts = (input) => typeof input !== "string" && input[0] === 80 && input[1] === 75 ? Object.values(unzipSync(input, { filter: (z) => /\.(xml|csv|txt|sta|swi|940|mt940)$/i.test(z.name) && z.originalSize < 6e7 })) : [input];
+function statementRows2(input) {
+  const all = parts(input).map(statementRows);
+  if (!all.length) throw new Error("format");
+  return { format: all[0].format, rows: all.flatMap((r) => r.rows), accounts: [...new Set(all.flatMap((r) => r.accounts))] };
+}
+function readBankFile2(input) {
+  const all = parts(input).map(readBankFile);
+  if (!all.length) throw new Error("columns");
+  return { format: all[0].format, count: all.reduce((n, r) => n + r.count, 0), credits: all.flatMap((r) => r.credits) };
+}
+
+// src/invoices.mjs
+import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, extname, join, resolve } from "node:path";
+import { inflateSync as inflateSync2 } from "node:zlib";
+
+// src/sepa.mjs
+function boom(xml) {
+  const x2 = String(xml).replace(/^\uFEFF/, "").replace(/<!--[\s\S]*?-->/g, "");
+  if (/<!DOCTYPE|<!ENTITY/i.test(x2)) throw new Error("xml");
+  const top = { n: "", a: "", k: [], t: "" }, pad = [top];
+  let na = 0;
+  for (const m of x2.matchAll(/<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<(\/?)([^\s/>]+)((?:"[^"]*"|'[^']*'|[^"'>])*?)(\/?)>/g)) {
+    const nu = pad.at(-1);
+    nu.t += ent2(x2.slice(na, m.index));
+    na = m.index + m[0].length;
+    if (m[1] !== void 0) nu.t += m[1];
+    else if (m[3]) {
+      const n = m[3].split(":").pop();
+      if (m[2]) {
+        if (pad.length < 2 || nu.n !== n) throw new Error("xml");
+        pad.pop();
+      } else {
+        const e = { n, a: m[4], k: [], t: "" };
+        nu.k.push(e);
+        if (!m[5]) pad.push(e);
+        if (pad.length > 60) throw new Error("xml");
+      }
+    }
+  }
+  if (pad.length !== 1 || top.k.length !== 1) throw new Error("xml");
+  return top.k[0];
+}
+var ent2 = (s) => s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(lt|gt|quot|apos|amp));/gi, (_, h, d, w) => w ? { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" }[w.toLowerCase()] : String.fromCodePoint(h ? parseInt(h, 16) : +d));
+var alle = (e, pad) => pad.split("/").reduce((l, n) => l.flatMap((y) => y.k.filter((k) => k.n === n)), e ? [e] : []);
+var een = (e, pad) => alle(e, pad)[0];
+var tekst = (e, pad) => clip(een(e, pad)?.t, 300);
+var cent = (s) => /^\s*-?\d+(\.\d+)?\s*$/.test(s) ? Math.round(Number(s) * 100) : NaN;
+var dag = (s) => /^\d{8}$/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6)}` : /^\d{4}-\d\d-\d\d/.test(s) ? s.slice(0, 10) : "";
+var OVER = /* @__PURE__ */ new Set(["1", "30", "31", "42", "57", "58", "97", "ZZZ", ""]);
+function eFactuur(xml) {
+  const r = boom(xml);
+  let f;
+  if (r.n === "CrossIndustryInvoice") {
+    const T = een(r, "SupplyChainTradeTransaction"), S = een(T, "ApplicableHeaderTradeSettlement"), M = alle(S, "SpecifiedTradeSettlementPaymentMeans"), V = een(T, "ApplicableHeaderTradeAgreement/SellerTradeParty");
+    const m = M.find((y) => een(y, "PayeePartyCreditorFinancialAccount/IBANID") && OVER.has(tekst(y, "TypeCode"))) ?? M[0], som = een(S, "SpecifiedTradeSettlementHeaderMonetarySummation");
+    f = {
+      nr: tekst(r, "ExchangedDocument/ID"),
+      type: tekst(r, "ExchangedDocument/TypeCode"),
+      date: dag(tekst(r, "ExchangedDocument/IssueDateTime/DateTimeString")),
+      seller: tekst(V, "Name"),
+      payee: tekst(S, "PayeeTradeParty/Name"),
+      acc: tekst(m, "PayeePartyCreditorFinancialAccount/AccountName"),
+      iban: tekst(m, "PayeePartyCreditorFinancialAccount/IBANID") || tekst(m, "PayeePartyCreditorFinancialAccount/ProprietaryID"),
+      bic: tekst(m, "PayeeSpecifiedCreditorFinancialInstitution/BICID"),
+      code: tekst(m, "TypeCode"),
+      ref: tekst(S, "PaymentReference"),
+      ccy: tekst(S, "InvoiceCurrencyCode"),
+      cent: cent(een(som, "DuePayableAmount")?.t ?? ""),
+      total: cent(een(som, "GrandTotalAmount")?.t ?? ""),
+      due: dag(alle(S, "SpecifiedTradePaymentTerms/DueDateDateTime/DateTimeString").map((y) => y.t.trim())[0] ?? "")
+    };
+  } else if (r.n === "Invoice" || r.n === "CreditNote") {
+    const M = alle(r, "PaymentMeans"), m = M.find((y) => een(y, "PayeeFinancialAccount/ID") && OVER.has(tekst(y, "PaymentMeansCode"))) ?? M[0], V = een(r, "AccountingSupplierParty/Party"), som = een(r, "LegalMonetaryTotal");
+    f = {
+      nr: tekst(r, "ID"),
+      type: r.n === "CreditNote" ? "381" : tekst(r, "InvoiceTypeCode"),
+      date: dag(tekst(r, "IssueDate")),
+      seller: tekst(V, "PartyLegalEntity/RegistrationName") || tekst(V, "PartyName/Name"),
+      payee: tekst(r, "PayeeParty/PartyName/Name"),
+      acc: tekst(m, "PayeeFinancialAccount/Name"),
+      iban: tekst(m, "PayeeFinancialAccount/ID"),
+      bic: tekst(m, "PayeeFinancialAccount/FinancialInstitutionBranch/ID"),
+      code: tekst(m, "PaymentMeansCode"),
+      ref: tekst(m, "PaymentID"),
+      ccy: tekst(r, "DocumentCurrencyCode"),
+      cent: cent(een(som, "PayableAmount")?.t ?? ""),
+      total: cent(een(som, "TaxInclusiveAmount")?.t ?? ""),
+      due: dag(tekst(r, "DueDate") || tekst(m, "PaymentDueDate"))
+    };
+  } else throw new Error("factuur");
+  if (!Number.isFinite(f.cent) || !f.ccy) throw new Error("factuur");
+  const soort = f.ccy !== "EUR" ? "valuta" : /^(381|396|532|83)$/.test(f.type) || f.cent < 0 ? "credit" : f.cent === 0 ? "nul" : /^(49|59)$/.test(f.code) ? "incasso" : !OVER.has(f.code) ? "anders" : "betaal";
+  return { nr: f.nr, seller: f.seller, name: clip(f.acc || f.payee || f.seller, 70), iban: cleanIban(f.iban), bic: cleanIban(f.bic), cent: f.cent, ccy: f.ccy, ref: clip(f.ref || f.nr, 140), due: f.due, date: f.date, code: f.code, total: f.total, soort };
+}
+function keur(rijen) {
+  const gezien = /* @__PURE__ */ new Map();
+  return rijen.map((r, i2) => {
+    const mis = [!schoon(r.name).length && "naam", checkIban(r.iban) !== "ok" ? "iban" : needsBic(r.iban) && !isBic(r.bic || "") && "bic", !(Number.isInteger(r.cent) && r.cent > 0 && r.cent <= 99999999999) && "bedrag"].filter(Boolean);
+    const k = [cleanIban(r.iban), r.cent, schoon(r.ref).toUpperCase()].join("|"), eerder = gezien.get(k);
+    if (eerder === void 0) gezien.set(k, i2);
+    return { mis, dubbel: eerder ?? -1 };
+  });
+}
+var NAAR = { ä: "ae", ö: "oe", ü: "ue", Ä: "Ae", Ö: "Oe", Ü: "Ue", ß: "ss", æ: "ae", Æ: "Ae", ø: "o", Ø: "O", å: "a", Å: "A", ł: "l", Ł: "L", đ: "d", Đ: "D", ð: "d", þ: "th", œ: "oe", Œ: "Oe", ı: "i", "&": "+", "’": "'", "‘": "'", "´": "'", "`": "'", "–": "-", "—": "-", _: "-", "€": "EUR" };
+var schoon = (s, n = 70) => clip([...String(s ?? "").normalize("NFC")].map((c) => NAAR[c] ?? c).join("").normalize("NFD").replace(new RegExp("\\p{M}", "gu"), "").replace(/[^A-Za-z0-9/\-?:().,'+ ]/g, " ").replace(/\/{2,}/g, "/"), n).replace(/^[/ ]+|[/ ]+$/g, "");
+var esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+var geld = (c) => `${Math.floor(c / 100)}.${String(c % 100).padStart(2, "0")}`;
+var ogm = (ref) => {
+  const d = String(ref ?? "").replace(/[+*/\s]/g, "");
+  return /^\d{12}$/.test(d) && (Number(d.slice(0, 10)) % 97 || 97) === Number(d.slice(10)) ? d : "";
+};
+var totaal = (rijen) => rijen.reduce((s, r) => s + r.cent, 0);
+function werkdag(d) {
+  const x2 = /* @__PURE__ */ new Date(`${d}T12:00:00Z`);
+  while ([0, 6].includes(x2.getUTCDay())) x2.setUTCDate(x2.getUTCDate() + 1);
+  return x2.toISOString().slice(0, 10);
+}
+function pain001({ van, rijen, dag: wanneer, id, nu = /* @__PURE__ */ new Date(), versie = "09" }) {
+  if (!rijen.length) throw new Error("leeg");
+  if (!schoon(van.name)) throw new Error("vanNaam");
+  if (checkIban(van.iban) !== "ok") throw new Error("vanIban");
+  if (keur(rijen).some((k) => k.mis.length)) throw new Error("rij");
+  if (!/^\d{4}-\d\d-\d\d$/.test(wanneer)) throw new Error("dag");
+  const nieuw = versie === "09", BIC = nieuw ? "BICFI" : "BIC", ns = `urn:iso:std:iso:20022:tech:xsd:pain.001.001.${versie}`, n = rijen.length, som = geld(totaal(rijen));
+  const mid = schoon(id ?? `BH-${nu.toISOString().replace(/\D/g, "").slice(0, 14)}`, 35);
+  const bank = (bic) => `<FinInstnId>${isBic(bic || "") ? `<${BIC}>${bic}</${BIC}>` : "<Othr><Id>NOTPROVIDED</Id></Othr>"}</FinInstnId>`;
+  const vast = (wie, ref) => `<RmtInf><Strd><CdtrRefInf><Tp><CdOrPrtry><Cd>SCOR</Cd></CdOrPrtry><Issr>${wie}</Issr></Tp><Ref>${ref}</Ref></CdtrRefInf></Strd></RmtInf>`;
+  const kenmerk = ({ ref, iban }) => {
+    const s = schoon(ref, 140), be = /^BE/i.test(cleanIban(iban)) && ogm(ref);
+    return !s ? "" : be ? vast("BBA", be) : validRf(s) ? vast("ISO", cleanIban(s)) : `<RmtInf><Ustrd>${esc(s)}</Ustrd></RmtInf>`;
+  };
+  const post = (r, i2) => `<CdtTrfTxInf><PmtId><EndToEndId>${mid.slice(0, 30)}-${i2 + 1}</EndToEndId></PmtId><Amt><InstdAmt Ccy="EUR">${geld(r.cent)}</InstdAmt></Amt>${isBic(r.bic || "") ? `<CdtrAgt>${bank(r.bic)}</CdtrAgt>` : ""}<Cdtr><Nm>${esc(schoon(r.name))}</Nm></Cdtr><CdtrAcct><Id><IBAN>${cleanIban(r.iban)}</IBAN></Id></CdtrAcct>${kenmerk(r)}</CdtTrfTxInf>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="${ns}"><CstmrCdtTrfInitn><GrpHdr><MsgId>${mid}</MsgId><CreDtTm>${nu.toISOString().slice(0, 19)}</CreDtTm><NbOfTxs>${n}</NbOfTxs><CtrlSum>${som}</CtrlSum><InitgPty><Nm>${esc(schoon(van.name))}</Nm></InitgPty></GrpHdr>
+<PmtInf><PmtInfId>${mid.slice(0, 33)}-1</PmtInfId><PmtMtd>TRF</PmtMtd><BtchBookg>true</BtchBookg><NbOfTxs>${n}</NbOfTxs><CtrlSum>${som}</CtrlSum><PmtTpInf><SvcLvl><Cd>SEPA</Cd></SvcLvl></PmtTpInf><ReqdExctnDt>${nieuw ? `<Dt>${wanneer}</Dt>` : wanneer}</ReqdExctnDt><Dbtr><Nm>${esc(schoon(van.name))}</Nm></Dbtr><DbtrAcct><Id><IBAN>${cleanIban(van.iban)}</IBAN></Id></DbtrAcct><DbtrAgt>${bank(van.bic)}</DbtrAgt><ChrgBr>SLEV</ChrgBr>
+${rijen.map(post).join("\n")}
+</PmtInf></CstmrCdtTrfInitn></Document>
+`;
+}
+
+// src/invoices.mjs
+var path = (p) => resolve(String(p ?? "").replace(/^~(?=[\\/])/, homedir()));
+var OK = [".xml", ".pdf"];
+function pdfXml(bytes) {
+  const s = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString("latin1"), out = [];
+  for (const m of s.matchAll(/\bstream\r?\n/g)) {
+    const dict = s.slice(Math.max(0, s.lastIndexOf(" obj", m.index)), m.index);
+    if (!/\/EmbeddedFile\b/.test(dict)) continue;
+    const from = m.index + m[0].length, end = s.indexOf("endstream", from);
+    if (end < 0) continue;
+    let raw = Buffer.from(s.slice(from, end), "latin1");
+    if (/\/FlateDecode\b/.test(dict)) try {
+      raw = inflateSync2(raw, { maxOutputLength: 2e7 });
+    } catch {
+      continue;
+    }
+    if (/<(?:[\w-]+:)?(CrossIndustryInvoice|Invoice|CreditNote)[\s>]/.test(raw.toString("latin1"))) out.push(new Uint8Array(raw));
+  }
+  return out;
+}
+function list(paths) {
+  const all = paths.flatMap((x2) => {
+    const p = realpathSync(path(x2));
+    return statSync(p).isDirectory() ? readdirSync(p, { withFileTypes: true }).filter((f) => f.isFile() && OK.includes(extname(f.name).toLowerCase())).map((f) => join(p, f.name)).sort() : [p];
+  });
+  for (const p of all) if (!OK.includes(extname(p).toLowerCase())) throw new Error(`Not an invoice file: ${basename(p)}. Allowed: ${OK.join(" ")}`);
+  return [...new Set(all)];
+}
+function readInvoice(p) {
+  const file = basename(p);
+  if (statSync(p).size > 2e7) return { file, problem: "larger than 20 MB" };
+  const bytes = new Uint8Array(readFileSync(p)), pdf = bytes[0] === 37 && bytes[1] === 80;
+  for (const x2 of pdf ? pdfXml(bytes) : [bytes]) try {
+    return { file, invoice: eFactuur(decode(x2)) };
+  } catch {
+  }
+  return { file, problem: pdf ? "no readable e-invoice inside this PDF: read it and give its details under payments" : "not a readable e-invoice" };
+}
+
+// src/mcp.mjs
+var { version } = JSON.parse(readFileSync2(new URL("../package.json", import.meta.url), "utf8"));
+var LEGACY = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+var MODERN = "2026-07-28";
+var VERSIONS = [MODERN, ...LEGACY];
+var INFO = { name: "billhaven", title: "BillHaven", version };
+var CAPS = { tools: {} };
+var KEY = "io.modelcontextprotocol/";
+var INSTRUCTIONS = "Euro bank payments in the SEPA area. Copy IBAN, name and amount from the bill itself and never guess an account number. These tools do not move money: the person pays in their own bank. To see which invoices were paid, use match_payments, which returns only the matches and keeps the rest of the bank statement out of the conversation. To pay many invoices at once, use make_payment_file: it reads the e-invoices itself, so no account number is typed over.";
+var euro = (cent2) => (cent2 / 100).toFixed(2);
+var text = (data, extra = []) => ({ content: [...extra, { type: "text", text: JSON.stringify(data, null, 1) }], structuredContent: data });
+var str = (description, more = {}) => ({ type: "string", description, ...more });
+var EXT = [".xml", ".zip", ".csv", ".txt", ".sta", ".swi", ".940", ".mt940", ".053", ".c53", ".tab"];
+function bankFile(path2) {
+  const p = realpathSync2(resolve2(String(path2 ?? "").replace(/^~(?=\/)/, homedir2())));
+  if (!EXT.includes(extname2(p).toLowerCase())) throw new Error(`Not a bank file. Allowed: ${EXT.join(" ")}`);
+  if (statSync2(p).size > 5e7) throw new Error("File is larger than 50 MB");
+  return new Uint8Array(readFileSync2(p));
+}
+var link = (path2, b) => `https://billhaven.app${path2}` + new URLSearchParams({ name: b.name, iban: b.iban, ...b.cent && { amount: euro(b.cent) }, ...b.reference && { ref: b.reference } }).toString().replace(/\+/g, "%20");
+var TOOLS = [
+  {
+    name: "create_payment_qr",
+    title: "Create a payment QR code",
+    description: "Makes a SEPA payment QR code (EPC069-12, in Germany and Austria known as GiroCode) for an invoice, bill or donation in euro. Returns the image, the text inside the code and, when there is an amount, two links that open the same details in the browser. Checks the IBAN first.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["name", "iban"], properties: { name: str("Who receives the money, as on the bill"), iban: str("Account number of the receiver, copied from the bill"), amount: str('Amount in euro, for example "28.50"'), open_amount: { type: "boolean", description: "Set to true instead of giving an amount when the payer decides how much, as with a donation. Never for a bill" }, reference: str("Invoice number or payment reference, up to 140 characters"), bic: str("BIC of the bank. Only needed for accounts outside the EEA, such as Switzerland and the United Kingdom") } },
+    run(a) {
+      if (!a.amount && a.open_amount !== true) throw new Error("Amount is missing. Copy it from the bill, or set open_amount to true for a donation where the payer decides");
+      const b = createPayment({ ...a, amount: a.amount || null });
+      return text({ name: b.name, iban: prettyIban(b.iban), ...b.bic && { bic: b.bic }, amount: b.cent ? euro(b.cent) : null, currency: "EUR", reference: b.reference, qr_text: b.payload, ...b.cent && { print_or_download: link("/sepa-qr-code-generator/#", b), share_as_bill_link: link("/app/#pop?", b) }, note: (b.cent ? "" : "No amount in the code: the payer types it in, and not every banking app allows that. ") + "Compare name, IBAN and amount with the bill before anyone pays. Many Dutch banking apps do not read this code; share the bill link there." }, [{ type: "image", data: qrPng(b.payload).toString("base64"), mimeType: "image/png" }]);
+    }
+  },
+  {
+    name: "check_payment",
+    title: "Check an IBAN, reference or QR text",
+    description: "Checks payment details before someone pays: IBAN length and check digits, RF reference check digits, or the full text of a scanned payment QR code. It cannot see who owns an account.",
+    inputSchema: { type: "object", additionalProperties: false, properties: { iban: str("IBAN to check"), reference: str("RF creditor reference (ISO 11649) to check"), qr_text: str("Text read from a QR code, starting with BCD") } },
+    run({ iban, reference, qr_text: qr }) {
+      if (!iban && !reference && !qr) throw new Error("Give an iban, a reference or a qr_text");
+      const out = {}, look = (i2) => ({ iban: prettyIban(i2), result: checkIban(i2), country: cleanIban(i2).slice(0, 2) });
+      if (iban) out.iban = look(iban);
+      if (reference) out.reference = { reference, valid_rf: validRf(reference) };
+      if (qr) {
+        const e = parseEpc(qr);
+        out.qr = e ? { is_payment_code: true, name: e.name, ...look(e.iban), ...e.bic && { bic: e.bic }, amount: e.cent === null ? null : euro(e.cent), reference: e.ref } : { is_payment_code: false, note: /^https?:/i.test(qr.trim()) ? "This code opens a website. It is not a bank payment." : "Not a SEPA payment code." };
+      }
+      return text(out);
+    }
+  },
+  {
+    name: "create_reference",
+    title: "Create a payment reference",
+    description: "Makes an RF creditor reference (ISO 11649) with check digits, from an invoice number or at random. A payer who mistypes it is noticed at once, so payments can be matched safely.",
+    inputSchema: { type: "object", additionalProperties: false, properties: { invoice_number: str("Letters and digits of the invoice number, up to 21. Leave out for a random reference") } },
+    run({ invoice_number: n }) {
+      const k = String(n ?? "").replace(/[^0-9a-z]/gi, "");
+      if (k.length > 21) throw new Error("At most 21 letters and digits");
+      const r = k ? makeRf(k) : randomRf();
+      return text({ reference: r, printed: prettyRf(r) });
+    }
+  },
+  {
+    name: "match_payments",
+    title: "See which invoices were paid",
+    description: 'Compares open invoices with a bank statement on this computer (CAMT.052/053/054, MT940 or CSV, also zipped) and says per invoice: paid, check or not found. Returns only the matches, not the statement. "paid" needs both the reference and the exact amount.',
+    inputSchema: { type: "object", additionalProperties: false, required: ["file", "invoices"], properties: { file: str("Path of the bank file on this computer"), invoices: { type: "array", minItems: 1, maxItems: 1e3, items: { type: "object", additionalProperties: false, required: ["reference", "amount"], properties: { reference: str("Invoice number or RF reference the customer had to mention"), amount: str('Amount in euro, for example "28.50"') } } } } },
+    run({ file, invoices }) {
+      if (!Array.isArray(invoices) || !invoices.length || invoices.length > 1e3) throw new Error("Give 1 to 1000 invoices");
+      const open = invoices.map((v, id) => {
+        const cent2 = parseAmount(typeof v.amount === "number" ? v.amount.toFixed(2) : v.amount);
+        if (!cent2) throw new Error(`Invoice ${v.reference}: amount is not readable`);
+        return { id, ref: v.reference, cent: cent2 };
+      });
+      const { format, count, credits } = readBankFile2(bankFile(file)), hits = new Map(match(open, credits).map((m) => [m.id, m]));
+      const SAY2 = { paid: "reference and amount match", check: "reference found, amount is different", maybe: "no reference, but one payment has the same amount" };
+      const result = open.map((o) => {
+        const m = hits.get(o.id);
+        return { reference: o.ref, amount: euro(o.cent), status: !m ? "not_found" : m.status === "paid" ? "paid" : "check", ...m && { received: euro(m.got), ...m.date && { date: m.date }, why: SAY2[m.status] } };
+      });
+      return text({ file_format: format, bookings_read: count, incoming_payments: credits.length, paid: result.filter((r) => r.status === "paid").length, check: result.filter((r) => r.status === "check").length, not_found: result.filter((r) => r.status === "not_found").length, invoices: result });
+    }
+  },
+  {
+    name: "make_payment_file",
+    title: "Pay many invoices with one bank file",
+    description: "Reads e-invoices on this computer (XRechnung, Peppol UBL, CII, and PDFs with ZUGFeRD or Factur-X inside) and writes one SEPA credit transfer file (pain.001) that the person uploads to their bank. Direct debits, credit notes, paid invoices, other currencies and duplicates stay out and are reported. For normal PDFs or a list, give the details under payments. It does not pay anything.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["payer_name", "payer_iban", "save_as"], properties: {
+      payer_name: str("Holder of the account that pays"),
+      payer_iban: str("Account that pays, given by the person. Never take it from an invoice"),
+      save_as: str("Path of the new .xml file. An existing file is never replaced"),
+      invoices: { type: "array", maxItems: 500, items: { type: "string" }, description: "Paths of .xml or .pdf invoices, or of a folder that holds them" },
+      payments: { type: "array", maxItems: 500, description: "Payments that are not in an e-invoice, copied exactly from the bill", items: { type: "object", additionalProperties: false, required: ["name", "iban", "amount"], properties: { name: str("Account holder who receives the money"), iban: str("Account number of the receiver"), amount: str('Amount in euro, for example "28.50"'), reference: str("Invoice number or payment reference"), bic: str("Only for accounts outside the EEA") } } },
+      date: str("Day to pay, YYYY-MM-DD. Default: the next working day"),
+      format: str('"09" is the current version, "03" the older one for banks that still ask for it', { enum: ["09", "03"], default: "09" })
+    } },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    run({ payer_name: name, payer_iban: iban, save_as: save, invoices = [], payments = [], date, format = "09" }) {
+      const to = path(save), today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10), WHY = { incasso: "direct debit: the supplier collects the money", credit: "credit note", nul: "nothing left to pay", valuta: "not in euro", anders: "paid by card or another service" }, out = [];
+      if (!/\.xml$/i.test(to)) throw new Error("save_as must end in .xml");
+      if (!schoon(name)) throw new Error("payer_name is missing");
+      if (checkIban(iban) !== "ok") throw new Error("payer_iban is not a valid IBAN");
+      if (date && (!/^\d{4}-\d\d-\d\d$/.test(date) || Number.isNaN(Date.parse(date)) || date < today)) throw new Error("date must be today or later, as YYYY-MM-DD");
+      const rows = payments.map((p, i2) => ({ from: `payments[${i2}]`, name: p.name, iban: cleanIban(p.iban), bic: cleanIban(p.bic ?? ""), cent: parseAmount(typeof p.amount === "number" ? p.amount.toFixed(2) : p.amount) || 0, ref: p.reference ?? "" }));
+      for (const f of list(invoices).map(readInvoice)) {
+        if (f.problem) out.push({ from: f.file, why: f.problem });
+        else if (f.invoice.soort !== "betaal") out.push({ from: f.file, supplier: f.invoice.seller, invoice: f.invoice.nr, why: WHY[f.invoice.soort] });
+        else rows.push({ from: f.file, ...f.invoice });
+      }
+      const NOK = { naam: "name is missing", iban: "IBAN is not valid", bic: "BIC needed: account outside the EEA", bedrag: "amount is missing or not readable" };
+      const good = [];
+      keur(rows).forEach((k, i2) => {
+        const why = k.mis.length ? k.mis.map((m) => NOK[m]).join("; ") : k.dubbel >= 0 ? `same payment as ${rows[k.dubbel].from}` : "";
+        if (why) out.push({ from: rows[i2].from, name: rows[i2].name, why });
+        else good.push(rows[i2]);
+      });
+      if (!good.length) return { ...text({ file: null, payments: 0, left_out: out }), isError: true };
+      if (good.length > 500) throw new Error("At most 500 payments in one file");
+      const day = date ?? werkdag(today), xml = pain001({ van: { name, iban }, rijen: good, dag: day, versie: format });
+      try {
+        writeFileSync(to, xml, { flag: "wx", mode: 384 });
+      } catch (e) {
+        throw new Error(e.code === "EEXIST" ? "save_as already exists. Choose another name" : `Cannot write save_as (${e.code})`);
+      }
+      return text({ file: to, format: `pain.001.001.${format}`, pay_on: day, payments: good.length, total: euro(totaal(good)), currency: "EUR", list: good.map((r) => ({ from: r.from, name: r.name, iban: prettyIban(r.iban), amount: euro(r.cent), reference: r.ref, ...r.due && { due: r.due } })), left_out: out, note: "Nothing has been paid. Show this list to the person and let them compare the account numbers with the invoices, above all for a new supplier. They upload the file in their online banking (batch payment or file upload) and approve it there." });
+    }
+  },
+  {
+    name: "read_bank_statement",
+    title: "Read a bank statement",
+    description: "Reads a bank file on this computer (CAMT.052/053/054, MT940 or CSV, also zipped) and returns totals and bookings with date, amount, name, IBAN, description and reference. This puts names and account numbers in the conversation; use match_payments when you only need to know who paid.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["file"], properties: { file: str("Path of the bank file on this computer"), direction: str("Which bookings to return", { enum: ["all", "in", "out"], default: "all" }), offset: { type: "integer", minimum: 0, default: 0, description: "Skip this many bookings" }, limit: { type: "integer", minimum: 0, maximum: 500, default: 50, description: "How many bookings to return; 0 for totals only" } } },
+    run({ file, direction = "all", offset = 0, limit = 50 }) {
+      const bytes = bankFile(file), from = Math.max(0, Math.trunc(offset) || 0), many = Math.min(500, Math.max(0, Math.trunc(limit) || 0));
+      let s;
+      try {
+        s = statementRows2(bytes);
+      } catch {
+        s = { format: "csv", accounts: [], rows: csvRows(decode(bytes)).map((r) => ({ ...r, ccy: "EUR", status: "" })) };
+      }
+      const booked = s.rows.filter((r) => r.status !== "pending"), sum = {};
+      for (const r of booked) {
+        const t = sum[r.ccy] ??= { in: 0, out: 0 };
+        t[r.cent > 0 ? "in" : "out"] += r.cent;
+      }
+      const rows = s.rows.filter((r) => direction === "all" || direction === "in" === r.cent > 0);
+      return text({
+        file_format: s.format,
+        accounts: s.accounts,
+        bookings: s.rows.length,
+        totals: Object.fromEntries(Object.entries(sum).map(([c, t]) => [c, { in: euro(t.in), out: euro(t.out) }])),
+        selected: rows.length,
+        offset: from,
+        rows: rows.slice(from, from + many).map(({ cent: cent2, ccy, ...r }) => ({ amount: euro(cent2), currency: ccy, ...Object.fromEntries(Object.entries(r).filter(([k, v]) => v && k !== "account")) }))
+      });
+    }
+  }
+];
+var LIST = TOOLS.map(({ run, ...t }) => ({ annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, ...t }));
+var SAY = { columns: "No column with amounts recognised. Ask for the CAMT.053 or MT940 file from the same bank.", format: "This is not a CAMT or MT940 file.", too_long: "Name and reference together are too long for a QR code." };
+function handle(m) {
+  if (m?.id === void 0 || m.id === null) return null;
+  const ok = (result) => ({ jsonrpc: "2.0", id: m.id, result }), fail = (code, message, data) => ({ jsonrpc: "2.0", id: m.id, error: { code, message, ...data && { data } } });
+  if (m.jsonrpc !== "2.0" || typeof m.method !== "string") return fail(-32600, "Invalid Request");
+  const asked = m.params?._meta?.[KEY + "protocolVersion"], modern = asked === MODERN;
+  if (asked && !VERSIONS.includes(asked)) return fail(-32022, "Unsupported protocol version", { supported: VERSIONS, requested: String(asked) });
+  const done = (r) => ok(modern ? { resultType: "complete", ...r, _meta: { [KEY + "serverInfo"]: INFO } } : r), cache = modern ? { ttlMs: 36e5, cacheScope: "public" } : {};
+  switch (m.method) {
+    case "initialize":
+      return ok({ protocolVersion: LEGACY.includes(m.params?.protocolVersion) ? m.params.protocolVersion : LEGACY[0], capabilities: CAPS, serverInfo: INFO, instructions: INSTRUCTIONS });
+    case "server/discover":
+      return ok({ resultType: "complete", supportedVersions: VERSIONS, capabilities: CAPS, instructions: INSTRUCTIONS, ttlMs: 36e5, cacheScope: "public", _meta: { [KEY + "serverInfo"]: INFO } });
+    case "ping":
+      return ok({});
+    case "tools/list":
+      return done({ tools: LIST, ...cache });
+    case "tools/call": {
+      const tool = TOOLS.find((t) => t.name === m.params?.name);
+      if (!tool) return fail(-32602, `Unknown tool: ${m.params?.name}`);
+      try {
+        return done(tool.run(m.params.arguments ?? {}));
+      } catch (e) {
+        return done({ content: [{ type: "text", text: SAY[e.message] || (e.code === "ENOENT" ? "File not found" : e.message) }], isError: true });
+      }
+    }
+    default:
+      return fail(-32601, `Method not found: ${m.method}`);
+  }
+}
+if (process.argv[1] && realpathSync2(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.stdin.isTTY) {
+    console.log(`billhaven ${version}: MCP server on stdio. Add it to your AI app with the command "npx -y billhaven". See https://billhaven.app/for-ai-agents/`);
+    process.exit(0);
+  }
+  createInterface({ input: process.stdin }).on("line", (line) => {
+    if (!line.trim()) return;
+    let a;
+    try {
+      const m = JSON.parse(line);
+      a = Array.isArray(m) ? m.map(handle).filter(Boolean) : handle(m);
+    } catch {
+      a = { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } };
+    }
+    if (a && (!Array.isArray(a) || a.length)) process.stdout.write(JSON.stringify(a) + "\n");
+  });
+}
+export {
+  handle
+};

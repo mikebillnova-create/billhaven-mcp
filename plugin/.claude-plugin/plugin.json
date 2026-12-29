@@ -1,0 +1,51 @@
+{
+  "name": "billhaven",
+  "displayName": "BillHaven",
+  "version": "1.2.0",
+  "description": "Make and check euro payment QR codes, pay many e-invoices with one bank file, and see who paid.",
+  "author": {
+    "name": "Haven Digital Ltd",
+    "url": "https://billhaven.app/"
+  },
+  "homepage": "https://billhaven.app/for-ai-agents/",
+  "repository": "https://github.com/mikebillnova-create/billhaven-mcp",
+  "license": "MIT",
+  "keywords": [
+    "sepa",
+    "epc",
+    "epc-qr",
+    "epc069-12",
+    "girocode",
+    "payment-qr",
+    "qr-code",
+    "iban",
+    "rf-reference",
+    "iso11649",
+    "camt053",
+    "camt",
+    "mt940",
+    "bank-statement",
+    "reconciliation",
+    "invoice",
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "pain001",
+    "xrechnung",
+    "zugferd",
+    "peppol"
+  ],
+  "icon": "./icon.png",
+  "documentationUrl": "https://github.com/mikebillnova-create/billhaven-mcp#readme",
+  "supportUrl": "https://github.com/mikebillnova-create/billhaven-mcp/issues",
+  "privacyPolicyUrl": "https://billhaven.app/privacy/",
+  "termsOfServiceUrl": "https://billhaven.app/terms/",
+  "mcpServers": {
+    "billhaven": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/server/mcp.mjs"
+      ]
+    }
+  }
+}

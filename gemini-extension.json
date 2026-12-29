@@ -1,0 +1,13 @@
+{
+  "name": "billhaven",
+  "version": "1.2.0",
+  "description": "Make and check euro payment QR codes, pay many e-invoices with one bank file, and see who paid.",
+  "mcpServers": {
+    "billhaven": {
+      "command": "node",
+      "args": [
+        "${extensionPath}/plugin/server/mcp.mjs"
+      ]
+    }
+  }
+}
