@@ -3036,7 +3036,7 @@ var FOUND = {
   balance: "the bookings do not add up to the closing balance: one is missing or there is one too many",
   gap: "a piece is missing: the balance jumps without a booking. Download the days in between as well",
   nodate: "bookings without a date",
-  accounts: "more than one account in this file: many programs put everything on one account",
+  accounts: "more than one account or currency in here: many programs put everything on one account",
   double: "bookings that are exactly the same. That can be right, for example two equal card payments: ask the person",
   nodesc: "bookings without a description",
   chars: "bookings with broken characters: the file was saved with the wrong character set",
@@ -3209,13 +3209,13 @@ var TOOLS = [
         bookings: r.count,
         from: r.from,
         to: r.to,
-        verdict: r.findings.some((f) => f.level === "bad") ? "fix first" : r.accounts.some((a) => a.balance === "ok") ? "balances add up" : "no balances in this file, so a missing booking cannot be seen",
+        verdict: r.findings.some((f) => f.level === "bad") ? "fix first" : !r.count ? "no bookings in this file" : r.accounts.some((a) => a.balance === "ok") ? "balances add up" : "no balances in this file, so a missing booking cannot be seen",
         accounts: r.accounts.map((a) => ({ account: prettyIban(a.account), currency: a.ccy, bookings: a.count, in: euro(a.in), out: euro(a.out), opening: some(a.open), closing: some(a.close), balance: { ok: "adds up", off: "does not add up", none: "not in the file" }[a.balance] })),
         problems
       };
       if (!program) return text(out);
       const p = PROGRAMS[program], fit = checkFor(r, program);
-      out.program = { name: p.name, takes_this_file: fit.ok, ...fit.reasons.length && { why: fit.reasons.map((c) => `${p.name} ${WHYNOT[c]}`) }, can_write: fit.make === "csv" ? "CSV in its own columns" : fit.make === "split" ? "one file per account" : "nothing: use the file from the bank", rules_read_on: "2026-12-29", source: p.src };
+      out.program = { name: p.name, takes_this_file: fit.ok, ...fit.reasons.length && { why: fit.reasons.map((c) => `${p.name} ${WHYNOT[c]}`) }, can_write: fit.make === "csv" ? "CSV in its own columns" : fit.make === "split" ? "one file per account" : fit.ok ? "nothing needed: use the file from the bank" : "nothing: see why", rules_read_on: "2026-12-29", source: p.src };
       if (folder === void 0) return text(out);
       if (!fit.make) throw new Error(`There is nothing to write for ${p.name}: ${fit.ok ? "it takes this file as it is" : fit.reasons.map((c) => WHYNOT[c]).join("; ") || "first solve the problems in the file"}`);
       const dir = resolve2(String(folder).replace(/^~(?=\/)/, homedir2()));

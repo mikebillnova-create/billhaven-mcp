@@ -28,10 +28,17 @@ test('bank check: says if a program takes the file, writes what fits and never r
   assert.match(say({ files: [good], save_in: out }), /needs program/); assert.match(say({ files: [good], program: 'odoo', save_in: path.join(dir, 'gone') }), /not an existing folder/); assert.match(say({ files: [good], program: 'constructor' }), /must be one of/); assert.match(say({ files: [] }), /1 to 60/);
 });
 test('bank check: only bank files, with the name of the file that is wrong', () => {
+  assert.equal(call({ files: [put('empty.xml', camt())] }).structuredContent.verdict, 'no bookings in this file'); assert.equal(call({ files: [good], program: 'moneybird' }).structuredContent.program.can_write, 'nothing needed: use the file from the bank');
+  const rabo = call({ files: [put('neg.sta', `:20:1\r\n:25:${A}\r\n:28C:1\r\n:60F:D261227EUR50,00\r\n:61:261228C20,00NTRFx\r\n:86:t\r\n:62F:D261228EUR30,00\r\n-\r\n`)], program: 'snelstart' }).structuredContent; assert.deepEqual([rabo.accounts[0].opening, rabo.accounts[0].closing, rabo.verdict, rabo.program.can_write], ['-50.00', '-30.00', 'balances add up', 'nothing: see why']);
   assert.match(say({ files: [put('secret.pem', 'x')] }), /Not a bank file/); assert.match(say({ files: [good, put('list.csv', 'a,b\n1,2')] }), /list\.csv: No column with amounts/); assert.match(say({ files: [path.join(dir, 'none.xml')] }), /File not found/);
 });
 test('bank files: Wise fees and PayPal amounts are read as money, and refused payments stay out', () => {
   const wise = put('wise.csv', 'ID,Status,Direction,Finished on,Source fee amount,Source fee currency,Source name,Source amount (after fees),Source currency,Target name,Target amount (after fees),Target currency,Reference\n1,COMPLETED,OUT,2026-12-01 10:00:00,0.50,EUR,Me,99.50,EUR,Ana,99.50,EUR,F-1\n2,CANCELLED,OUT,2026-12-02 10:00:00,0.40,EUR,Me,70.00,EUR,Bo,70.00,EUR,F-2\n');
   const s = call({ file: wise }, 'read_bank_statement').structuredContent, fee = s.rows.filter((r) => r.bank_fee); assert.deepEqual([s.totals.EUR.out, fee.length, fee[0].amount, s.rows[0].name, s.rows.find((r) => r.name === 'Bo').status], ['-100.00', 1, '-0.50', 'Ana', 'pending']); for (const r of s.rows) for (const k of ['all', 'nr', 'line', 'empty', 'isFee', 'fee']) assert.ok(!(k in r), k);
   const run = call({ file: put('run.csv', 'Date,Amount,Description,Balance\n2026-12-01,-10.00,Rent,90.00\n2026-12-02,5.00,Ana,95.00\n') }, 'read_bank_statement').structuredContent; assert.equal(run.rows[0].balance, '90.00');
+});
+test('bank check: an account number with a path in it cannot write outside the folder', () => {
+  const out = box('safe'), f = put('evil.xml', camt(stmt(A, 0, 1, '2026-12-28', entry('2026-12-28', 1, 'x', 'y')), stmt(A, 0, 2, '2026-12-28', entry('2026-12-28', 2, 'x', 'y')).replace(`<IBAN>${A}</IBAN>`, '<Othr><Id>../../evil</Id></Othr>')));
+  for (const program of ['xero', 'moneybird']) for (const w of call({ files: [f], program, save_in: out }).structuredContent.written) assert.equal(path.dirname(w.file), out);
+  assert.equal(fs.readdirSync(out).length, 4);
 });
