@@ -18,13 +18,13 @@ You need Node.js 20 or newer.
 Claude Code:
 
 ```sh
-claude mcp add billhaven -- npx -y github:mikebillnova-create/billhaven-mcp
+claude mcp add billhaven -- npx -y billhaven
 ```
 
 Claude Desktop, Cursor and most other apps, in the MCP settings file:
 
 ```json
-{ "mcpServers": { "billhaven": { "command": "npx", "args": ["-y", "github:mikebillnova-create/billhaven-mcp"] } } }
+{ "mcpServers": { "billhaven": { "command": "npx", "args": ["-y", "billhaven"] } } }
 ```
 
 VS Code uses the key `servers` instead of `mcpServers`, in `.vscode/mcp.json`.
@@ -79,7 +79,7 @@ Only `make_payment_file` and `check_bank_file` write files, and only when you gi
 ## Use it in code
 
 ```sh
-npm install github:mikebillnova-create/billhaven-mcp
+npm install billhaven
 ```
 
 ```js
