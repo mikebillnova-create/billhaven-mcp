@@ -15,7 +15,7 @@ export function bankOf(iban) {
   return ch.get(Number(i.slice(4, 9))) || null;
 }
 /** A QR-IBAN only works together with a QR reference. */
-export const isQrIban = (iban) => /^(CH|LI)\d{2}3[01]\d{3}/.test(cleanIban(iban));
+export const isQrIban = (iban) => checkIban(iban) === 'ok' && /^(CH|LI)\d{2}3[01]\d{3}/.test(cleanIban(iban));
 const TEN = [0, 9, 4, 6, 8, 2, 7, 1, 3, 5];
 export const validQrr = (s) => /^\d{27}$/.test(s) && !/^0+$/.test(s) && (10 - [...s.slice(0, 26)].reduce((c, d) => TEN[(c + Number(d)) % 10], 0)) % 10 === Number(s[26]);
 
@@ -55,7 +55,7 @@ function spayd(t) {
   if (f['ALT-ACC']) warn.push('alt');
   const sym = (k) => { const v = f['X-' + k] || ''; if (v && !/^\d{1,10}$/.test(v) && !warn.includes('symbol')) warn.push('symbol'); return clip(v, 35); };
   if (f.RF && !/^\d{1,16}$/.test(f.RF) && !warn.includes('symbol')) warn.push('symbol');
-  return { kind: 'cz', name: clip(f.RN, 70), address: '', iban, account: a?.text || '', bic: bank?.bic || (isBic(said) ? said : ''), saidBic: clip(said, 20), bank: bank?.name || '', cent, ccy, ref: /^\d{1,16}$/.test(f.RF || '') ? f.RF : '', msg: clip(f.MSG, 140), due: debit ? '' : day(f.DT), vs: sym('VS'), ss: sym('SS'), ks: sym('KS'), payer: '', qrIban: isQrIban(iban), other: (f['ALT-ACC'] || '').split(',').map((x) => cleanIban(x.split('+')[0])).filter(Boolean), stop, warn };
+  return { kind: 'cz', name: clip(f.RN, 70), address: '', iban, account: a?.text || '', bic: bank?.bic || (isBic(said) ? said : ''), saidBic: clip(said, 20), bank: bank?.name || '', cent, ccy, ref: clip(f.RF, 35), msg: clip(f.MSG, 140), due: debit ? '' : day(f.DT), vs: sym('VS'), ss: sym('SS'), ks: sym('KS'), payer: '', qrIban: isQrIban(iban), other: (f['ALT-ACC'] || '').split(',').map((x) => cleanIban(x.split('+')[0])).filter(Boolean), stop, warn };
 }
 function swiss(t) {
   const r = t.split(/\r\n|\n|\r/).map((x) => x.trim()), at = (i) => r[i] || '', stop = [], warn = [], iban = cleanIban(at(3)), qr = isQrIban(iban), bank = bankOf(iban), ccy = at(19), type = at(27), ref = at(28).replace(/[^A-Za-z0-9]/g, '').toUpperCase(), cent = at(18) ? cents(at(18)) : null;
@@ -79,7 +79,7 @@ function swiss(t) {
  * At most 140 characters, never half a reference, and nothing behind an RF reference: the program of the company does not recognise it then. A Czech code without symbols can carry its own payment number (RF).
  */
 export function abroadMessage(p) {
-  const code = p.kind === 'cz' ? ['vs', 'ss', 'ks'].filter((k) => /^\d{1,10}$/.test(p[k])).map((k) => `/${k.toUpperCase()}/${p[k]}`).join('') || p.ref : p.ref, room = p.refType === 'SCOR' ? 0 : code ? 139 - code.length : 140;
+  const code = p.kind === 'cz' ? ['vs', 'ss', 'ks'].filter((k) => /^\d{1,10}$/.test(p[k])).map((k) => `/${k.toUpperCase()}/${p[k]}`).join('') || (/^\d{1,16}$/.test(p.ref) ? p.ref : '') : p.ref, room = p.refType === 'SCOR' ? 0 : code ? 139 - code.length : 140;
   return [code, room ? clip(p.msg, room) : ''].filter(Boolean).join(' ');
 }
 /**

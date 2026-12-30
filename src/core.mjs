@@ -104,7 +104,7 @@ export function parseEpc(payload) {
 }
 
 /** The text of a Swiss QR-bill or a Czech QR platba. Those are in francs or crowns, so never read them as a bill in euros. */
-export const isLandQr = (s) => /^\s*(?:SPC[ \t]*[\r\n]\s*\d{4}\s*[\r\n]|S[PC]D\*\d+\.\d+\*)/i.test(String(s ?? ''));
+export const isLandQr = (s) => /^\s*(?:SPC[^\S\r\n]*[\r\n]\s*\d{4}\s*[\r\n]|S[PC]D\*\d+\.\d+\*)/i.test(String(s ?? ''));
 
 // ---------------------------------------------------------------- reading pasted invoice text
 /** Finds IBAN, amount, name, reference and due date in pasted invoice text. Anything uncertain stays empty. */
@@ -180,7 +180,7 @@ export function parseCsv(text, sep) {
   rows.at(-1).push(cell.replace(/\r$/, ''));
   return rows.filter((r) => r.some((x) => x.trim()));
 }
-const NUMBER = /^[+\-−(]?\s?\d[\d.,'\s]*[)-]?(\s?EUR|\s?€)?$/;
+const NUMBER = /^[+\-−(]?\s?(?:(?:€|EUR)\s?)?\d[\d.,'\s]*[)-]?(\s?EUR|\s?€)?$/;
 const OUT = /^(af|afschrijving(en)?|debet|debit|d|s|soll|dbit|out|lastschrift)$/i;
 /** Column numbers when this row is the heading of a bank export, else null. The rows below must have a number in the amount column. */
 function heading(rows, at) {
@@ -245,7 +245,7 @@ export function csvTable(text) {
   const skip = new Set([c.amount, c.credit, c.debit, c.balance, c.fee, c.net, c.date, c.account, ...(c.skip || []), ...(c.head || []).flatMap((k, i) => (/datum|\bdate\b|buchungstag|valuta|wertstellung|(created|finished) on$|amount|betrag|bedrag|částka|castka|objem|poplat|saldo|balance/.test(k) && !/ref|kenmerk|betreff|n[ru]m|number|omschr|descr|invoice|factuur|rechnung/.test(k) ? [i] : []))]);
   const out = [], unread = [], names = c.names || [], own = (k, re) => re.test(c.head?.[k] || '');
   rows.forEach((r, k) => {
-    let cent = c.amount >= 0 ? money(cell(r, c.amount)) : null, own3 = (c.ccy || []).map((i) => crowns(cell(r, i)).trim().toUpperCase()).filter((x) => /^[A-Z]{3}$/.test(x)), ccy = own3.find((x) => x !== 'EUR') || own3[0] || (c.cz && /€|\bEUR\b/i.test(cell(r, c.amount)) ? 'EUR' : unit), fee = 0;
+    let cent = c.amount >= 0 ? money(cell(r, c.amount)) : null, own3 = (c.ccy || []).map((i) => crowns(cell(r, i)).trim().toUpperCase()).filter((x) => /^[A-Z]{3}$/.test(x)), ccy = own3.find((x) => x !== 'EUR') || own3[0] || (c.cz && /€|EUR/i.test(cell(r, c.amount)) ? 'EUR' : unit), fee = 0;
     if (c.amount < 0) { const plus = signed(cell(r, c.credit)), min = signed(cell(r, c.debit)); cent = plus ? Math.abs(plus) : min ? -Math.abs(min) : [c.credit, c.debit].some((i) => money(cell(r, i)) === 0) ? 0 : null; }
     if (cent !== null && OUT.test(at(r, c.dir))) cent = -Math.abs(cent);
     if (c.wise) { const inn = /^in$/i.test(at(r, c.dir)); const own = cell(r, inn ? c.wise.toCcy : c.wise.fromCcy).toUpperCase(); ccy = !own ? 'EUR' : /^[A-Z]{3}$/.test(own) ? own : 'XXX'; if (inn) cent = money(cell(r, c.wise.to)); fee = inn ? 0 : -Math.abs(money(at(r, c.fee)) || 0); }
@@ -263,8 +263,9 @@ export function csvTable(text) {
   });
   return { rows: out, unread, named: !!(names.length && c.texts?.length), balances: c.balance >= 0 };
 }
+const euros = (rows) => rows.filter((r) => r.cent && !r.status && r.ccy === 'EUR').map((r) => ({ cent: r.cent, text: r.all || r.text, date: r.date }));
 /** Every booking in a bank CSV: [{cent, text, date}], cent is negative for money out. Not booked, refused or another currency never counts as a payment. */
-export const csvRows = (text) => csvTable(text).rows.filter((r) => r.cent && !r.status && r.ccy === 'EUR').map((r) => ({ cent: r.cent, text: r.all || r.text, date: r.date }));
+export const csvRows = (text) => euros(csvTable(text).rows);
 /** Bank CSV -> money received only. */
 export const readBankCsv = (text) => csvRows(text).filter((x) => x.cent > 0);
 
@@ -366,7 +367,7 @@ function mt86(raw, ref) {
 const GPC_ORDER = [15, 13, 14, 11, 6, 7, 8, 9, 10, 12, 0, 1, 2, 3, 4, 5], unmix = (t) => { const s = []; GPC_ORDER.forEach((p, i) => { s[p] = t[i]; }); return s.join(''); };
 // ISO 4217 numbers. Some banks put 0203 here, others a payment type (1501, 2502) whose first digit only says crowns or another currency.
 const GPC_CCY = Object.fromEntries('036AUD 124CAD 156CNY 203CZK 208DKK 344HKD 348HUF 356INR 376ILS 392JPY 398KZT 554NZD 578NOK 643RUB 702SGD 710ZAR 752SEK 756CHF 764THB 784AED 826GBP 840USD 941RSD 946RON 949TRY 975BGN 978EUR 980UAH 985PLN'.split(' ').map((x) => ['0' + x.slice(0, 3), x.slice(3)]));
-const gpcCcy = (kind) => { const k = kind.slice(1); return GPC_CCY[k] || (/^0\d*[1-9]\d*$/.test(k) || /^2\d{3}$/.test(k) ? 'XXX' : 'CZK'); };
+const gpcCcy = (kind) => { const k = kind.slice(1).trim().padStart(4, '0'); return GPC_CCY[k] || (/^0\d*[1-9]\d*$/.test(k) || /^2\d{3}$/.test(k) ? 'XXX' : 'CZK'); };
 /**
  * Same result as camtRows. 074 opens a statement, 075 is a booking, 076, 078 and 079 are more words for it. Throws 'gpc' for other files.
  * Two things differ per bank and are not named in the file: the account number can be stored in another order (the check digits tell), and code 4 is money in at most banks but money out
@@ -431,12 +432,12 @@ export function statementRows(input) {
   for (const [format, read] of READERS) { try { return { format, ...read(text) }; } catch { /* next format */ } }
   throw new Error('format');
 }
-/** Any bank file (text or bytes) -> {format, count, credits}. count = all bookings read, credits = money received. Throws 'columns' when unreadable. */
+/** Any bank file (text or bytes) -> {format, count, credits}. count = all bookings read, in any currency; credits = euros received. Throws 'columns' when unreadable. */
 export function readBankFile(input) {
   const text = decode(input);
   try { const { format, rows } = statementRows(text); return { format, count: rows.length, credits: received(rows) }; } catch { /* then it should be a CSV */ }
-  const rows = csvRows(text);
-  return { format: 'csv', count: rows.length, credits: rows.filter((r) => r.cent > 0) };
+  const { rows } = csvTable(text);
+  return { format: 'csv', count: rows.filter((r) => r.cent && !r.status).length, credits: euros(rows).filter((r) => r.cent > 0) };
 }
 // Dates, times and amounts in a description. 2026-12 is not an invoice number when it is a piece of 05.12.2026, and 12500 not when it reads 125.00.
 const OTHER = /(?<!\d)(?:(?:19|20)\d\d([-./ ])(?:0?[1-9]|1[0-2])\1(?:0?[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])([-./ ])(?:0?[1-9]|[12]\d|3[01])\2(?:(?:19|20)\d\d|\d\d)|\d\d?:\d\d(?::\d\d)?)(?!\d)|(?<!\d)(?<!\d[-.,/])(?:\d{1,3}(?:[.,]\d{3})+|\d{1,7})[.,]\d\d(?!\d)(?![.,]\d)/g;

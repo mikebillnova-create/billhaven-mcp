@@ -51,15 +51,16 @@ export function parts(input) {
     if ((size += z.originalSize) > 6e7) throw new Error('The files in this zip are larger than 60 MB together'); return true;
   } }));
 }
+const formats = (all) => [...new Set(all.map((r) => r.format))].join(' + ');
 /** CAMT, MT940 or GPC, also zipped -> {rows, accounts} with name, account and description per booking. */
 export function statementRows(input) {
   const all = parts(input).map(rowsOne);
   if (!all.length) throw new Error('format');
-  return { format: all[0].format, rows: all.flatMap((r) => r.rows), accounts: [...new Set(all.flatMap((r) => r.accounts))] };
+  return { format: formats(all), rows: all.flatMap((r) => r.rows), accounts: [...new Set(all.flatMap((r) => r.accounts))] };
 }
 /** CAMT, MT940, GPC or CSV, also zipped -> {format, count, credits: [{cent, text, date}]}. */
 export function readBankFile(input) {
   const all = parts(input).map(readOne);
   if (!all.length) throw new Error('columns');
-  return { format: all[0].format, count: all.reduce((n, r) => n + r.count, 0), credits: all.flatMap((r) => r.credits) };
+  return { format: formats(all), count: all.reduce((n, r) => n + r.count, 0), credits: all.flatMap((r) => r.credits) };
 }

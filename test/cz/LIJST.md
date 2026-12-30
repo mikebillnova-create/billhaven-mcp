@@ -13,7 +13,7 @@ de twee CSV's heb ik uit de tekststrings in dat testbestand overgenomen).
 ## GPC
 | Bestand (herkomst) | Bank / dialect | Codering | 074 | Boekingen | Begin | Eind | Bij | Af | Sluit |
 |---|---|---|---|---|---|---|---|---|---|
-| webwingscz-fio-single-debit.gpc (ww) | Fio | ASCII | 1 | 1 | 0,00 | -24,20 | 0,00 | 24,20 | ja |
+| webwingscz-fio-single-debit.gpc (ww) | Fio (munt: USD, code 00840) | ASCII | 1 | 1 | 0,00 | -24,20 | 0,00 | 24,20 | ja |
 | webwingscz-cp1250-diacritics.gpc (ww) | niet genoemd | Windows-1250 | 1 | 1 | 0,00 | 1,00 | 1,00 | 0,00 | ja |
 | webwingscz-cs-reversals.gpc (ww) | Česká spořitelna (3/4) | ASCII | 1 | 2 | 0,00 | 0,00 | 100,00 | 100,00 | ja |
 | webwingscz-csob-credit-with-details.gpc (ww) | ČSOB | UTF-8 (niet 1250!) | 1 | 2 (+076, 078, 079) | 1000,00 | 1500,00 | 500,00 | 500,00 | NEE, verschil 500,00 |

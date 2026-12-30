@@ -99,7 +99,7 @@ match([{ id: 1, ref: '2027-0042', cent: parseAmount('28.50') }], credits);
 
 For a donation, pass `amount: null`: the code then has no amount and the payer types it in. Leaving `amount` out is an error, so a gap in your data does not turn into an open amount. For an account outside the EEA, such as Switzerland or the United Kingdom, pass `bic` as well: the standard asks for it there.
 
-Amounts are whole cents. `billhaven/core` has the payment, IBAN, reference and bank file functions, uses no Node.js functions and has no dependencies, so it also runs in a browser.
+Amounts are whole cents. `billhaven/core` has the payment, IBAN, reference and bank file functions, uses no Node.js functions and has no dependencies, so it also runs in a browser. `parseLandQr`, for Swiss and Czech codes, is in `billhaven` only.
 
 ## What it reads
 
