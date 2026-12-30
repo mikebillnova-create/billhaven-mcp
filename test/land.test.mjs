@@ -28,3 +28,9 @@ test('a Czech account number keeps its dash, and an empty zip is an error', () =
   assert.match(JSON.stringify(call('check_bank_file', { files: [fileURLToPath(new URL('cz/stancl-sample.gpc', import.meta.url))] })), /111-1111111111/);
   const z = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'bh-')), 'a.zip'); fs.writeFileSync(z, zipSync({ 'foto.jpg': strToU8('x') })); assert.match(JSON.stringify(call('read_bank_statement', { file: z })), /No bank file in this zip/);
 });
+test('a zip with a GPC file and a CSV, and an older Swiss code', () => {
+  const z = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'bh-')), 'b.zip'); fs.writeFileSync(z, zipSync({ 'a.gpc': fs.readFileSync(new URL('cz/webwingscz-cp1250-diacritics.gpc', import.meta.url)), 'b.csv': strToU8('Datum;Bedrag;Naam\n01-06-2026;100,00;X\n') }));
+  const r = call('read_bank_statement', { file: z }); assert.deepEqual([r.file_format, r.bookings], ['gpc + csv', 2]);
+  const old = call('check_payment', { qr_text: swiss('CH5604835012345678009', 'SCOR', 'RF18539007547034').replace('0200', '0100') }).qr; assert.deepEqual([old.kind, old.do_not_pay], ['Swiss QR-bill', true]);
+  assert.match(call('check_payment', { iban: 'CH6431961000004421557' }).iban.note, /QR-IBAN/);
+});

@@ -72,3 +72,4 @@ test('second reading of 1.4.0: numbers that are not right are named, and nothing
   assert.equal(asEpc(lees('SPD*1.0*ACC:DE89370400440532013000*AM:10.00*CC:EUR*RN:Firma*FRQ:1M')), null); assert.ok(asEpc(lees('SPD*1.0*ACC:DE89370400440532013000*AM:10.00*CC:EUR*RN:Firma')));
 });
 test('a bill text that starts with SPC is still a bill text', () => { const r = readText('SPC\nRechnung DE89370400440532013000\nBetrag: 100,00 EUR\n'); assert.deepEqual([r.iban, r.cent], ['DE89370400440532013000', 10000]); });
+test('spaces around the first lines of a Swiss code', () => { const t = ch().replace('SPC\n0200', 'SPC \n 0200'); assert.equal(lees(t)?.kind, 'ch'); assert.equal(readText(t).cent, null); });

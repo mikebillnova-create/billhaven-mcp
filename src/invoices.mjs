@@ -39,5 +39,5 @@ export function readInvoice(p) {
   const bytes = new Uint8Array(readFileSync(p)), pdf = bytes[0] === 0x25 && bytes[1] === 0x50;
   const all = (pdf ? pdfXml(bytes) : [bytes]).flatMap((x) => { try { return [eFactuur(decode(x))]; } catch { return []; } }); // other attachments drop out
   if (new Set(all.map((f) => [f.nr, f.cent, f.iban].join('|'))).size > 1) return { file, problem: 'two different invoices inside this PDF: pay these by hand' }; if (all.length) return { file, invoice: all[0] };
-  return { file, problem: pdf ? 'no readable e-invoice inside this PDF: read it and give its details under payments' : 'not a readable e-invoice' };
+  return { file, problem: pdf ? 'no readable e-invoice inside this PDF: read the page itself. For a payment file, give its details under payments' : 'not a readable e-invoice' };
 }

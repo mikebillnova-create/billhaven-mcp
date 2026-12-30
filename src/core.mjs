@@ -104,7 +104,7 @@ export function parseEpc(payload) {
 }
 
 /** The text of a Swiss QR-bill or a Czech QR platba. Those are in francs or crowns, so never read them as a bill in euros. */
-export const isLandQr = (s) => /^\s*(?:SPC(?:\r\n|\r|\n)02\d\d|S[PC]D\*\d+\.\d+\*)/i.test(String(s ?? ''));
+export const isLandQr = (s) => /^\s*(?:SPC[ \t]*[\r\n]\s*\d{4}\s*[\r\n]|S[PC]D\*\d+\.\d+\*)/i.test(String(s ?? ''));
 
 // ---------------------------------------------------------------- reading pasted invoice text
 /** Finds IBAN, amount, name, reference and due date in pasted invoice text. Anything uncertain stays empty. */
@@ -216,8 +216,8 @@ function headless(rows) {
   return null;
 }
 // A file without a currency column can name it in the heading ("Gutschrift in CHF") or above the table ("Currency: CHF"). Only then it is not the euro.
-const UNIT = /\b(aed|aud|bgn|brl|cad|chf|cny|czk|dkk|gbp|hkd|huf|ils|inr|isk|jpy|nok|nzd|pln|ron|sek|sgd|thb|try|usd|zar)\b/i;
-const crowns = (s) => s.replace(/\bkč(?!\p{L})/giu, 'CZK');
+const UNIT = /\b(aed|aud|bgn|brl|cad|chf|cny|czk|dkk|eur|gbp|hkd|huf|ils|inr|isk|jpy|nok|nzd|pln|ron|sek|sgd|thb|try|usd|zar)\b/i;
+const crowns = (s) => s.replace(/\bkč(?!\p{L})/giu, 'CZK').replace(/€/g, ' EUR ');
 const unitOf = (c, above) => (UNIT.exec(crowns(`${c.head?.[c.amount] || ''} ${c.head?.[c.credit] || ''}`)) || UNIT.exec(above.map((r) => /(?:w.{1,2}hrung|currency|munt|muntsoort|devises?|m[eě]na(?: [úu][čc]tu)?)\W{1,4}([a-z]{3})\b/i.exec(crowns(r.join(' ')))?.[1]).find(Boolean) || ''))?.[1].toUpperCase() || (c.cz ? 'CZK' : 'EUR');
 const NOT_BOOKED = /vorgemerkt|pending|revert|declin|failed|cancel|refunded|denied|expired|on hold|geweigerd|geannuleerd|refus|storniert/i;
 /** The other account. Only a payment in crowns in a Czech file turns 19-2000145399/0800 into an IBAN: Slovak numbers look the same and get another country. */

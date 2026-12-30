@@ -1,6 +1,6 @@
 // Bank payment codes outside the European EPC code: the Czech QR platba (SPAYD, ČBA standard 1.2) and the Swiss QR-bill (SIX guidelines 2.4).
 // Reads and checks them, and says what to type when your own bank cannot scan them. Pure functions: no network, no DOM.
-import { checkIban, cleanIban, czAccount, validRf, clip, isBic, mod97, needsBic } from './core.mjs';
+import { checkIban, cleanIban, czAccount, validRf, clip, isBic, isLandQr, mod97, needsBic } from './core.mjs';
 export { czAccount, czIban } from './core.mjs';
 import { CZ, CH } from './banklijst.mjs';
 
@@ -31,7 +31,7 @@ const day = (s) => { const m = /^(\d{4})(\d{2})(\d{2})$/.exec(s || ''), d = m &&
  */
 export function parseLandQr(text) {
   const t = String(text ?? '').replace(/^\ufeff/, '').trim();
-  return /^S[PC]D\*\d+\.\d+\*/i.test(t) ? spayd(t) : /^SPC\r?\n|^SPC\r/.test(t) ? swiss(t) : null;
+  return !isLandQr(t) ? null : /^SPC/i.test(t) ? swiss(t) : spayd(t);
 }
 function spayd(t) {
   const f = {}, stop = [], warn = [];
@@ -61,7 +61,7 @@ function swiss(t) {
   const r = t.split(/\r\n|\n|\r/).map((x) => x.trim()), at = (i) => r[i] || '', stop = [], warn = [], iban = cleanIban(at(3)), qr = isQrIban(iban), bank = bankOf(iban), ccy = at(19), type = at(27), ref = at(28).replace(/[^A-Za-z0-9]/g, '').toUpperCase(), cent = at(18) ? cents(at(18)) : null;
   const who = (i) => ({ name: clip(at(i + 1), 70), address: at(i) === 'K' ? [at(i + 2), at(i + 3), at(i + 6)] : [[at(i + 2), at(i + 3)].filter(Boolean).join(' '), [at(i + 4), at(i + 5)].filter(Boolean).join(' '), at(i + 6)] });
   const to = who(4), by = who(20);
-  if (at(1).slice(0, 2) !== '02' || at(2) !== '1' || !/^[SK]$/.test(at(4)) || !at(5) || !at(10) || r.slice(11, 18).some(Boolean) || (type === 'NON' && ref) || !/^(CHF|EUR)$/.test(ccy) || !/^(QRR|SCOR|NON)$/.test(type) || at(30) !== 'EPD' || (at(18) && cent === null)) stop.push('shape');
+  if (at(1).slice(0, 2) !== '02' || at(2) !== '1' || !/^[SK]$/.test(at(4)) || !at(5) || !at(10) || (at(4) === 'S' && (!at(8) || !at(9))) || r.slice(11, 18).some(Boolean) || (type === 'NON' && ref) || !/^(CHF|EUR)$/.test(ccy) || !/^(QRR|SCOR|NON)$/.test(type) || at(30) !== 'EPD' || (at(18) && cent === null)) stop.push('shape');
   if (!known(iban)) stop.push('iban'); else if (!/^(CH|LI)/.test(iban)) stop.push('country');
   else if (qr !== (type === 'QRR') && !stop.includes('shape')) stop.push('pair');
   if ((type === 'QRR' && !validQrr(ref)) || (type === 'SCOR' && !validRf(ref))) stop.push('ref');
