@@ -2231,7 +2231,7 @@ function parseEpc(payload) {
   const m = /^EUR(\d+(?:\.\d{1,2})?)$/.exec(r[7] || "");
   return { name: r[5] || "", iban: cleanIban(r[6]), ...r[4] && { bic: r[4] }, cent: m ? Math.round(Number(m[1]) * 100) : null, ref: r[9] || r[10] || "" };
 }
-var isLandQr = (s) => /^\s*(?:SPC[ \t]*[\r\n]\s*\d{4}\s*[\r\n]|S[PC]D\*\d+\.\d+\*)/i.test(String(s ?? ""));
+var isLandQr = (s) => /^\s*(?:SPC[^\S\r\n]*[\r\n]\s*\d{4}\s*[\r\n]|S[PC]D\*\d+\.\d+\*)/i.test(String(s ?? ""));
 function isoDate(s) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s) || (() => {
     const k = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/.exec(String(s).trim());
@@ -2281,7 +2281,7 @@ function parseCsv(text2, sep) {
   rows.at(-1).push(cell2.replace(/\r$/, ""));
   return rows.filter((r) => r.some((x2) => x2.trim()));
 }
-var NUMBER = /^[+\-−(]?\s?\d[\d.,'\s]*[)-]?(\s?EUR|\s?€)?$/;
+var NUMBER = /^[+\-−(]?\s?(?:(?:€|EUR)\s?)?\d[\d.,'\s]*[)-]?(\s?EUR|\s?€)?$/;
 var OUT = /^(af|afschrijving(en)?|debet|debit|d|s|soll|dbit|out|lastschrift)$/i;
 function heading(rows, at) {
   const head = rows[at].map((k) => k.trim().toLowerCase()), find = (re) => head.findIndex((k) => re.test(k)), all = (re) => head.flatMap((k, i2) => re.test(k) ? [i2] : []);
@@ -2355,7 +2355,7 @@ function csvTable(text2) {
   const skip = /* @__PURE__ */ new Set([c.amount, c.credit, c.debit, c.balance, c.fee, c.net, c.date, c.account, ...c.skip || [], ...(c.head || []).flatMap((k, i2) => /datum|\bdate\b|buchungstag|valuta|wertstellung|(created|finished) on$|amount|betrag|bedrag|částka|castka|objem|poplat|saldo|balance/.test(k) && !/ref|kenmerk|betreff|n[ru]m|number|omschr|descr|invoice|factuur|rechnung/.test(k) ? [i2] : [])]);
   const out = [], unread = [], names = c.names || [], own = (k, re) => re.test(c.head?.[k] || "");
   rows.forEach((r, k) => {
-    let cent2 = c.amount >= 0 ? money(cell2(r, c.amount)) : null, own3 = (c.ccy || []).map((i2) => crowns(cell2(r, i2)).trim().toUpperCase()).filter((x2) => /^[A-Z]{3}$/.test(x2)), ccy = own3.find((x2) => x2 !== "EUR") || own3[0] || (c.cz && /€|\bEUR\b/i.test(cell2(r, c.amount)) ? "EUR" : unit), fee = 0;
+    let cent2 = c.amount >= 0 ? money(cell2(r, c.amount)) : null, own3 = (c.ccy || []).map((i2) => crowns(cell2(r, i2)).trim().toUpperCase()).filter((x2) => /^[A-Z]{3}$/.test(x2)), ccy = own3.find((x2) => x2 !== "EUR") || own3[0] || (c.cz && /€|EUR/i.test(cell2(r, c.amount)) ? "EUR" : unit), fee = 0;
     if (c.amount < 0) {
       const plus = signed(cell2(r, c.credit)), min = signed(cell2(r, c.debit));
       cent2 = plus ? Math.abs(plus) : min ? -Math.abs(min) : [c.credit, c.debit].some((i2) => money(cell2(r, i2)) === 0) ? 0 : null;
@@ -2385,7 +2385,7 @@ function csvTable(text2) {
   });
   return { rows: out, unread, named: !!(names.length && c.texts?.length), balances: c.balance >= 0 };
 }
-var csvRows = (text2) => csvTable(text2).rows.filter((r) => r.cent && !r.status && r.ccy === "EUR").map((r) => ({ cent: r.cent, text: r.all || r.text, date: r.date }));
+var euros = (rows) => rows.filter((r) => r.cent && !r.status && r.ccy === "EUR").map((r) => ({ cent: r.cent, text: r.all || r.text, date: r.date }));
 var ent = (s) => s.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d)).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
 var tidy = (s) => ent(s).replace(/\s+/g, " ").trim();
 var first = (x2, re) => {
@@ -2576,7 +2576,7 @@ var unmix = (t) => {
 };
 var GPC_CCY = Object.fromEntries("036AUD 124CAD 156CNY 203CZK 208DKK 344HKD 348HUF 356INR 376ILS 392JPY 398KZT 554NZD 578NOK 643RUB 702SGD 710ZAR 752SEK 756CHF 764THB 784AED 826GBP 840USD 941RSD 946RON 949TRY 975BGN 978EUR 980UAH 985PLN".split(" ").map((x2) => ["0" + x2.slice(0, 3), x2.slice(3)]));
 var gpcCcy = (kind) => {
-  const k = kind.slice(1);
+  const k = kind.slice(1).trim().padStart(4, "0");
   return GPC_CCY[k] || (/^0\d*[1-9]\d*$/.test(k) || /^2\d{3}$/.test(k) ? "XXX" : "CZK");
 };
 function gpcRows(text2) {
@@ -2680,8 +2680,8 @@ function readBankFile(input) {
     return { format, count: rows2.length, credits: received(rows2) };
   } catch {
   }
-  const rows = csvRows(text2);
-  return { format: "csv", count: rows.length, credits: rows.filter((r) => r.cent > 0) };
+  const { rows } = csvTable(text2);
+  return { format: "csv", count: rows.filter((r) => r.cent && !r.status).length, credits: euros(rows).filter((r) => r.cent > 0) };
 }
 var OTHER = /(?<!\d)(?:(?:19|20)\d\d([-./ ])(?:0?[1-9]|1[0-2])\1(?:0?[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])([-./ ])(?:0?[1-9]|[12]\d|3[01])\2(?:(?:19|20)\d\d|\d\d)|\d\d?:\d\d(?::\d\d)?)(?!\d)|(?<!\d)(?<!\d[-.,/])(?:\d{1,3}(?:[.,]\d{3})+|\d{1,7})[.,]\d\d(?!\d)(?![.,]\d)/g;
 function named(own, ref, l) {
@@ -3394,7 +3394,7 @@ function bankOf(iban) {
   }));
   return ch.get(Number(i2.slice(4, 9))) || null;
 }
-var isQrIban = (iban) => /^(CH|LI)\d{2}3[01]\d{3}/.test(cleanIban(iban));
+var isQrIban = (iban) => checkIban(iban) === "ok" && /^(CH|LI)\d{2}3[01]\d{3}/.test(cleanIban(iban));
 var TEN = [0, 9, 4, 6, 8, 2, 7, 1, 3, 5];
 var validQrr = (s) => /^\d{27}$/.test(s) && !/^0+$/.test(s) && (10 - [...s.slice(0, 26)].reduce((c, d) => TEN[(c + Number(d)) % 10], 0)) % 10 === Number(s[26]);
 var cents = (s) => /^\d{1,9}(\.\d{1,2})?$/.test(s) ? Math.round(Number(s) * 100) : null;
@@ -3447,7 +3447,7 @@ function spayd(t) {
     return clip(v, 35);
   };
   if (f.RF && !/^\d{1,16}$/.test(f.RF) && !warn.includes("symbol")) warn.push("symbol");
-  return { kind: "cz", name: clip(f.RN, 70), address: "", iban, account: a?.text || "", bic: bank?.bic || (isBic(said) ? said : ""), saidBic: clip(said, 20), bank: bank?.name || "", cent: cent2, ccy, ref: /^\d{1,16}$/.test(f.RF || "") ? f.RF : "", msg: clip(f.MSG, 140), due: debit ? "" : day(f.DT), vs: sym("VS"), ss: sym("SS"), ks: sym("KS"), payer: "", qrIban: isQrIban(iban), other: (f["ALT-ACC"] || "").split(",").map((x2) => cleanIban(x2.split("+")[0])).filter(Boolean), stop, warn };
+  return { kind: "cz", name: clip(f.RN, 70), address: "", iban, account: a?.text || "", bic: bank?.bic || (isBic(said) ? said : ""), saidBic: clip(said, 20), bank: bank?.name || "", cent: cent2, ccy, ref: clip(f.RF, 35), msg: clip(f.MSG, 140), due: debit ? "" : day(f.DT), vs: sym("VS"), ss: sym("SS"), ks: sym("KS"), payer: "", qrIban: isQrIban(iban), other: (f["ALT-ACC"] || "").split(",").map((x2) => cleanIban(x2.split("+")[0])).filter(Boolean), stop, warn };
 }
 function swiss(t) {
   const r = t.split(/\r\n|\n|\r/).map((x2) => x2.trim()), at = (i2) => r[i2] || "", stop = [], warn = [], iban = cleanIban(at(3)), qr = isQrIban(iban), bank = bankOf(iban), ccy = at(19), type = at(27), ref = at(28).replace(/[^A-Za-z0-9]/g, "").toUpperCase(), cent2 = at(18) ? cents(at(18)) : null;
@@ -3466,7 +3466,7 @@ function swiss(t) {
   return { kind: "ch", name: to.name, address: to.address.filter(Boolean).join(", "), iban, account: "", bic: bank?.bic || "", bank: bank?.name || "", cent: cent2, ccy, ref, refType: type, msg: clip(at(29), 140), nr: nr ? nr[1].replace(/\\(.)/g, "$1") : "", due: "", vs: "", ss: "", ks: "", payer: [by.name, by.address.filter(Boolean).join(", ")].filter(Boolean).join(", "), qrIban: qr, other: [], stop, warn };
 }
 function abroadMessage(p) {
-  const code = p.kind === "cz" ? ["vs", "ss", "ks"].filter((k) => /^\d{1,10}$/.test(p[k])).map((k) => `/${k.toUpperCase()}/${p[k]}`).join("") || p.ref : p.ref, room = p.refType === "SCOR" ? 0 : code ? 139 - code.length : 140;
+  const code = p.kind === "cz" ? ["vs", "ss", "ks"].filter((k) => /^\d{1,10}$/.test(p[k])).map((k) => `/${k.toUpperCase()}/${p[k]}`).join("") || (/^\d{1,16}$/.test(p.ref) ? p.ref : "") : p.ref, room = p.refType === "SCOR" ? 0 : code ? 139 - code.length : 140;
   return [code, room ? clip(p.msg, room) : ""].filter(Boolean).join(" ");
 }
 
@@ -3810,15 +3810,16 @@ function parts(input) {
     return true;
   } }));
 }
+var formats = (all) => [...new Set(all.map((r) => r.format))].join(" + ");
 function statementRows2(input) {
   const all = parts(input).map(statementRows);
   if (!all.length) throw new Error("format");
-  return { format: all[0].format, rows: all.flatMap((r) => r.rows), accounts: [...new Set(all.flatMap((r) => r.accounts))] };
+  return { format: formats(all), rows: all.flatMap((r) => r.rows), accounts: [...new Set(all.flatMap((r) => r.accounts))] };
 }
 function readBankFile2(input) {
   const all = parts(input).map(readBankFile);
   if (!all.length) throw new Error("columns");
-  return { format: all[0].format, count: all.reduce((n, r) => n + r.count, 0), credits: all.flatMap((r) => r.credits) };
+  return { format: formats(all), count: all.reduce((n, r) => n + r.count, 0), credits: all.flatMap((r) => r.credits) };
 }
 
 // src/invoices.mjs
@@ -3868,7 +3869,7 @@ function eFactuur(xml, r = boom(xml)) {
   let f;
   if (r.n === "CrossIndustryInvoice") {
     const T = een(r, "SupplyChainTradeTransaction"), S = een(T, "ApplicableHeaderTradeSettlement"), M = alle(S, "SpecifiedTradeSettlementPaymentMeans"), V = een(T, "ApplicableHeaderTradeAgreement/SellerTradeParty");
-    const m = M.find((y) => een(y, "PayeePartyCreditorFinancialAccount/IBANID") && OVER.has(tekst(y, "TypeCode"))) ?? M[0], som = een(S, "SpecifiedTradeSettlementHeaderMonetarySummation");
+    const over = (k) => M.find((y) => een(y, `PayeePartyCreditorFinancialAccount/${k}`) && OVER.has(tekst(y, "TypeCode"))), m = over("IBANID") ?? over("ProprietaryID") ?? M[0], som = een(S, "SpecifiedTradeSettlementHeaderMonetarySummation");
     f = {
       nr: tekst(r, "ExchangedDocument/ID"),
       type: tekst(r, "ExchangedDocument/TypeCode"),
@@ -3883,7 +3884,7 @@ function eFactuur(xml, r = boom(xml)) {
       ccy: tekst(S, "InvoiceCurrencyCode"),
       munt: munt(een(som, "DuePayableAmount")),
       codes: M.map((y) => tekst(y, "TypeCode")),
-      rek: M.map((y) => tekst(y, "PayeePartyCreditorFinancialAccount/IBANID")),
+      rek: M.map((y) => tekst(y, "PayeePartyCreditorFinancialAccount/IBANID") || tekst(y, "PayeePartyCreditorFinancialAccount/ProprietaryID")),
       machtiging: tekst(S, "SpecifiedTradePaymentTerms/DirectDebitMandateID"),
       cent: cent(een(som, "DuePayableAmount")?.t ?? ""),
       total: cent(een(som, "GrandTotalAmount")?.t ?? ""),
@@ -3975,7 +3976,7 @@ var OK = [".xml", ".pdf"];
 function pdfXml(bytes) {
   const s = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString("latin1"), out = [];
   let past = 0, n = 0, room = 6e7;
-  for (const m of s.matchAll(/\/EmbeddedFile\b/g)) {
+  for (const m of s.matchAll(/\/EmbeddedFile\b|\/Subtype\s*\/(?:text|application)#2[Ff]xml\b/g)) {
     if (m.index < past) continue;
     if (++n > 200 || out.length > 2 || room <= 0) break;
     const near = s.slice(m.index, m.index + 4e3), st = /\bstream\r?\n/.exec(near);
@@ -4079,6 +4080,7 @@ function bankFile(path2) {
 var link = (path2, b) => `https://billhaven.app${path2}` + new URLSearchParams({ name: b.name, iban: b.iban, ...b.cent && { amount: euro(b.cent) }, ...b.reference && { ref: b.reference } }).toString().replace(/\+/g, "%20");
 var PAY = /* @__PURE__ */ new Set(["betaal", "valuta"]);
 var WHY = { incasso: "direct debit: the supplier collects the money", credit: "credit note", nul: "nothing left to pay", valuta: "not in euro", anders: "paid in cash, by card or through another service, not by transfer" };
+var PARTNERS = "the invoice says it is settled between partners (code 97): ask before you pay";
 var STOP = { twice: "one field is in the code twice, with two values", debit: "a direct debit mandate, not a payment", iban: "the account number is not valid", account: "the check digits inside the Czech account number do not match", amount: "the amount is not readable", zero: "the amount is 0.00: paid already or collected another way", ccy: "the currency does not exist", shape: "it does not follow the Swiss rules", country: "a Swiss QR-bill needs an account in Switzerland or Liechtenstein", pair: "the account number and the type of reference do not match", ref: "the check digit of the reference does not match" };
 var LOOK = { abroad: "Czech code with an account in another country", bank: "bank number not in our copy of the official list", bic: "the BIC in the code does not belong to this bank; the BIC given here is from the official list", ccy: "the Czech rules allow only CZK in this code: check the currency on the bill", repeat: "a standing order, not a single payment", alt: "the code names other accounts too", symbol: "a payment number in the code (VS, SS, KS or RF) is not a valid number: copy it from the bill", old: "old address format, not allowed on new bills since 22 November 2025", euro: "euro bills with a QR-IBAN are being phased out by the end of November 2027" };
 var QRIBAN = "QR-IBAN: made for payments within Switzerland and Liechtenstein. From another country, ask the company first for a normal IBAN with an RF reference.";
@@ -4188,7 +4190,7 @@ var TOOLS = [
       } catch (e) {
         throw new Error(e.code === "EEXIST" ? "save_as already exists. Choose another name" : `Cannot write save_as (${e.code})`);
       }
-      return text({ file: to, format: `pain.001.001.${format}`, pay_on: day2, payments: good.length, total: euro(totaal(good)), currency: "EUR", list: good.map((r) => ({ from: r.from, name: schoon(r.name), iban: prettyIban(r.iban), amount: euro(r.cent), reference: schoon(r.ref, 140), ...r.due && { due: r.due }, ...andereNaam(r.seller ?? "", r.name) && { supplier: r.seller }, ...((c) => c.length && { check: c.join("; ") })([andereNaam(r.seller ?? "", r.name) && "the account is not in the name of this supplier", r.meer && "this invoice names more than one account", (verlies(r.ref) || verlies(r.name)) && "banks do not accept some letters: name or reference is shortened"].filter(Boolean)) })), left_out: out, note: "Nothing has been paid. Show this list to the person and let them compare the account numbers with the invoices, above all for a new supplier and where the list says check. They upload the file to their online bank (batch payment or file upload) and approve it there." });
+      return text({ file: to, format: `pain.001.001.${format}`, pay_on: day2, payments: good.length, total: euro(totaal(good)), currency: "EUR", list: good.map((r) => ({ from: r.from, name: schoon(r.name), iban: prettyIban(r.iban), amount: euro(r.cent), reference: schoon(r.ref, 140), ...r.due && { due: r.due }, ...andereNaam(r.seller ?? "", r.name) && { supplier: r.seller }, ...((c) => c.length && { check: c.join("; ") })([andereNaam(r.seller ?? "", r.name) && "the account is not in the name of this supplier", r.meer && "this invoice names more than one account", r.code === "97" && PARTNERS, (verlies(r.ref) || verlies(r.name)) && "banks do not accept some letters: name or reference is shortened"].filter(Boolean)) })), left_out: out, note: "Nothing has been paid. Show this list to the person and let them compare the account numbers with the invoices, above all for a new supplier and where the list says check. They upload the file to their online bank (batch payment or file upload) and approve it there." });
     }
   },
   {
@@ -4271,7 +4273,7 @@ var TOOLS = [
       const skipped = [];
       const found = list(files, skipped);
       if (found.length > 500) throw new Error(`${found.length} files. At most 500 at a time`);
-      const all = found.map(readInvoice).map(({ file, problem, invoice: f }) => problem ? { file, problem } : { file, pay: PAY.has(f.soort), ...!PAY.has(f.soort) && { why_not: WHY[f.soort] }, supplier: f.seller, ...f.name !== f.seller && { account_holder: f.name }, invoice: f.nr, date: f.date, amount: f.cent === null ? null : euro(f.cent), currency: f.ccy, iban: f.iban ? /^[A-Z]{2}\d{2}/.test(f.iban) ? prettyIban(f.iban) : f.iban : null, ...f.iban && { iban_check: checkIban(f.iban) }, ...f.bic && { bic: f.bic }, reference: f.ref, due: f.due, ...(f.meer || f.soort === "valuta" || f.code === "97") && { look_out_for: [f.code === "97" && "the invoice says it is settled between partners (code 97): ask before you pay", f.soort === "valuta" && "not in euro: pay it at the bank as a foreign payment, not with a SEPA payment", f.meer && "the invoice names more than one account"].filter(Boolean) } });
+      const all = found.map(readInvoice).map(({ file, problem, invoice: f }) => problem ? { file, problem } : { file, pay: PAY.has(f.soort), ...!PAY.has(f.soort) && { why_not: WHY[f.soort] }, supplier: f.seller, ...f.name !== f.seller && { account_holder: f.name }, invoice: f.nr, date: f.date, amount: f.cent === null ? null : euro(f.cent), currency: f.ccy, iban: f.iban ? /^[A-Z]{2}\d{2}/.test(f.iban) ? prettyIban(f.iban) : f.iban : null, ...f.iban && { iban_check: checkIban(f.iban) }, ...f.bic && { bic: f.bic }, reference: f.ref, due: f.due, ...(f.meer || f.soort === "valuta" || f.code === "97") && { look_out_for: [f.code === "97" && PARTNERS, f.soort === "valuta" && "not in euro: pay it at the bank as a foreign payment, not with a SEPA payment", f.meer && "the invoice names more than one account"].filter(Boolean) } });
       return text({ invoices: all, ...skipped.length && { skipped } });
     }
   },
@@ -4345,7 +4347,7 @@ function handle(m) {
 }
 if (process.argv[1] && realpathSync2(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.stdin.isTTY) {
-    console.log(`billhaven ${version}: MCP server on stdio. Add it to your AI app with the command "npx -y github:mikebillnova-create/billhaven-mcp". See https://billhaven.app/for-ai-agents/`);
+    console.log(`billhaven ${version}: MCP server on stdio. Add it to your AI app with the command "npx -y billhaven". See https://billhaven.app/for-ai-agents/`);
     process.exit(0);
   }
   createInterface({ input: process.stdin }).on("line", (line) => {

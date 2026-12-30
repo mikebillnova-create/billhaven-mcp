@@ -3,7 +3,7 @@
   "name": "app.billhaven/billhaven",
   "title": "BillHaven",
   "description": "Make and check euro payment QR codes, pay many e-invoices at once, check bank files, see who paid.",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "websiteUrl": "https://billhaven.app/for-ai-agents/",
   "repository": {
     "url": "https://github.com/mikebillnova-create/billhaven-mcp",
@@ -12,8 +12,16 @@
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/mikebillnova-create/billhaven-mcp/releases/download/v1.4.0/billhaven.mcpb",
-      "fileSha256": "37b644a2d4f5e16d7c92b2453311f463bdb4cfac330630d1b6a34df26597dc48",
+      "identifier": "https://github.com/mikebillnova-create/billhaven-mcp/releases/download/v1.4.1/billhaven.mcpb",
+      "fileSha256": "51cbe3186aefae801db313ca5b3ca558a7af830b2619a3f22a4e6e1b0f2cb12b",
+      "transport": {
+        "type": "stdio"
+      }
+    },
+    {
+      "registryType": "npm",
+      "identifier": "billhaven",
+      "version": "1.4.1",
       "transport": {
         "type": "stdio"
       }

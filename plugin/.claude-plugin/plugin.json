@@ -1,7 +1,7 @@
 {
   "name": "billhaven",
   "displayName": "BillHaven",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Make and check euro payment QR codes, pay many e-invoices at once, check bank files, see who paid.",
   "author": {
     "name": "Haven Digital Ltd",
