@@ -2281,7 +2281,7 @@ function parseCsv(text2, sep) {
   rows.at(-1).push(cell2.replace(/\r$/, ""));
   return rows.filter((r) => r.some((x2) => x2.trim()));
 }
-var NUMBER = /^[+\-−(]?\s?\d[\d.,' ]*[)-]?(\s?EUR|\s?€)?$/;
+var NUMBER = /^[+\-−(]?\s?\d[\d.,'\s]*[)-]?(\s?EUR|\s?€)?$/;
 var OUT = /^(af|afschrijving(en)?|debet|debit|d|s|soll|dbit|out|lastschrift)$/i;
 function heading(rows, at) {
   const head = rows[at].map((k) => k.trim().toLowerCase()), find = (re) => head.findIndex((k) => re.test(k)), all = (re) => head.flatMap((k, i2) => re.test(k) ? [i2] : []);
@@ -2355,7 +2355,7 @@ function csvTable(text2) {
   const skip = /* @__PURE__ */ new Set([c.amount, c.credit, c.debit, c.balance, c.fee, c.net, c.date, c.account, ...c.skip || [], ...(c.head || []).flatMap((k, i2) => /datum|\bdate\b|buchungstag|valuta|wertstellung|(created|finished) on$|amount|betrag|bedrag|částka|castka|objem|poplat|saldo|balance/.test(k) && !/ref|kenmerk|betreff|n[ru]m|number|omschr|descr|invoice|factuur|rechnung/.test(k) ? [i2] : [])]);
   const out = [], unread = [], names = c.names || [], own = (k, re) => re.test(c.head?.[k] || "");
   rows.forEach((r, k) => {
-    let cent2 = c.amount >= 0 ? money(cell2(r, c.amount)) : null, own3 = (c.ccy || []).map((i2) => crowns(cell2(r, i2)).toUpperCase()).filter((x2) => /^[A-Z]{3}$/.test(x2)), ccy = own3.find((x2) => x2 !== "EUR") || own3[0] || unit, fee = 0;
+    let cent2 = c.amount >= 0 ? money(cell2(r, c.amount)) : null, own3 = (c.ccy || []).map((i2) => crowns(cell2(r, i2)).trim().toUpperCase()).filter((x2) => /^[A-Z]{3}$/.test(x2)), ccy = own3.find((x2) => x2 !== "EUR") || own3[0] || (c.cz && /€|\bEUR\b/i.test(cell2(r, c.amount)) ? "EUR" : unit), fee = 0;
     if (c.amount < 0) {
       const plus = signed(cell2(r, c.credit)), min = signed(cell2(r, c.debit));
       cent2 = plus ? Math.abs(plus) : min ? -Math.abs(min) : [c.credit, c.debit].some((i2) => money(cell2(r, i2)) === 0) ? 0 : null;

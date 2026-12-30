@@ -53,7 +53,7 @@ test('a file that stops halfway is named as such', () => { const r = gpcRows([KO
 const cz = (kop, ...r) => csvTable([kop, ...r].join('\n')).rows;
 test('a Czech CSV is in crowns unless it says otherwise, and takes the booked amount', () => {
   for (const [kop, rij] of [['Měna účtu: CZK\nDatum;Částka;Protiúčet', '01.06.2026;500,00;123/0600'], ['Datum;Částka;Měna;Protiúčet', '01.06.2026;500,00;Kč;123/0600'], ['Datum;Částka;Měna;Protiúčet', '01.06.2026;500,00;czk;123/0600'], ['Datum;Částka (Kč);Protiúčet', '01.06.2026;500,00;123/0600'], ['Datum;Objem;Protiúčet', '01.06.2026;500,00;123/0600']]) assert.equal(cz(kop, rij)[0].ccy, 'CZK', kop);
-  for (const [kop, rij] of [['Datum;Částka;Měna;Protiúčet', '01.06.2026;500,00;EUR;123/0600'], ['Datum;Částka (EUR);Protiúčet', '01.06.2026;500,00;123/0600'], ['Datum;Částka (€);Protiúčet', '01.06.2026;500,00;123/0600'], ['Měna účtu: EUR\nDatum;Částka;Protiúčet', '01.06.2026;500,00;123/0600']]) assert.equal(cz(kop, rij)[0].ccy, 'EUR', kop);
+  for (const [kop, rij] of [['Datum;Částka;Měna;Protiúčet', '01.06.2026;500,00;EUR;123/0600'], ['Datum;Částka (EUR);Protiúčet', '01.06.2026;500,00;123/0600'], ['Datum;Částka (€);Protiúčet', '01.06.2026;500,00;123/0600'], ['Datum;Částka;Měna;Protiúčet', '01.06.2026;500,00;€;123/0600'], ['Datum;Částka;Protiúčet', '01.06.2026;500,00 €;123/0600'], ['Měna účtu: EUR\nDatum;Částka;Protiúčet', '01.06.2026;500,00;123/0600']]) assert.equal(cz(kop, rij)[0].ccy, 'EUR', kop);
   const r = cz('Datum;Částka v původní měně;Původní měna;Částka v měně účtu;Měna účtu;Číslo účtu', '01.06.2026;-100,00;USD;-2350,00;CZK;7614519001/5500')[0]; assert.deepEqual([r.cent, r.ccy, r.account], [-235000, 'CZK', '7614519001/5500']);
   assert.equal(cz('Datum provedení;Datum splatnosti;Datum zaúčtování;Částka;Měna účtu', '31/01/2019;;01/02/2019;-10,00;CZK')[0].date, '2019-02-01');
 });
@@ -68,3 +68,4 @@ test('letters: Western files stay Western, Czech ones are Czech', () => {
   const c = '"Datum";"Objem";"Popis"\n"01.06.2026";"500,00";"Dvořák číslo"\n'; assert.equal(decode(w(c, 'windows-1250')), c);
   const g = lees('webwingscz-cp1250-diacritics.gpc'); assert.match(decode(Uint8Array.from([13, 10, ...g])), /obědová/);
 });
+test('a fixed space between thousands', () => { const r = cz('Datum;Částka;Měna;Protiúčet', '01.06.2026;-12\u00a0500,00;CZK;123/0600')[0]; assert.deepEqual([r.cent, r.ccy], [-1250000, 'CZK']); });

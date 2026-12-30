@@ -180,7 +180,7 @@ export function parseCsv(text, sep) {
   rows.at(-1).push(cell.replace(/\r$/, ''));
   return rows.filter((r) => r.some((x) => x.trim()));
 }
-const NUMBER = /^[+\-−(]?\s?\d[\d.,' ]*[)-]?(\s?EUR|\s?€)?$/;
+const NUMBER = /^[+\-−(]?\s?\d[\d.,'\s]*[)-]?(\s?EUR|\s?€)?$/;
 const OUT = /^(af|afschrijving(en)?|debet|debit|d|s|soll|dbit|out|lastschrift)$/i;
 /** Column numbers when this row is the heading of a bank export, else null. The rows below must have a number in the amount column. */
 function heading(rows, at) {
@@ -245,7 +245,7 @@ export function csvTable(text) {
   const skip = new Set([c.amount, c.credit, c.debit, c.balance, c.fee, c.net, c.date, c.account, ...(c.skip || []), ...(c.head || []).flatMap((k, i) => (/datum|\bdate\b|buchungstag|valuta|wertstellung|(created|finished) on$|amount|betrag|bedrag|částka|castka|objem|poplat|saldo|balance/.test(k) && !/ref|kenmerk|betreff|n[ru]m|number|omschr|descr|invoice|factuur|rechnung/.test(k) ? [i] : []))]);
   const out = [], unread = [], names = c.names || [], own = (k, re) => re.test(c.head?.[k] || '');
   rows.forEach((r, k) => {
-    let cent = c.amount >= 0 ? money(cell(r, c.amount)) : null, own3 = (c.ccy || []).map((i) => crowns(cell(r, i)).toUpperCase()).filter((x) => /^[A-Z]{3}$/.test(x)), ccy = own3.find((x) => x !== 'EUR') || own3[0] || unit, fee = 0;
+    let cent = c.amount >= 0 ? money(cell(r, c.amount)) : null, own3 = (c.ccy || []).map((i) => crowns(cell(r, i)).trim().toUpperCase()).filter((x) => /^[A-Z]{3}$/.test(x)), ccy = own3.find((x) => x !== 'EUR') || own3[0] || (c.cz && /€|\bEUR\b/i.test(cell(r, c.amount)) ? 'EUR' : unit), fee = 0;
     if (c.amount < 0) { const plus = signed(cell(r, c.credit)), min = signed(cell(r, c.debit)); cent = plus ? Math.abs(plus) : min ? -Math.abs(min) : [c.credit, c.debit].some((i) => money(cell(r, i)) === 0) ? 0 : null; }
     if (cent !== null && OUT.test(at(r, c.dir))) cent = -Math.abs(cent);
     if (c.wise) { const inn = /^in$/i.test(at(r, c.dir)); const own = cell(r, inn ? c.wise.toCcy : c.wise.fromCcy).toUpperCase(); ccy = !own ? 'EUR' : /^[A-Z]{3}$/.test(own) ? own : 'XXX'; if (inn) cent = money(cell(r, c.wise.to)); fee = inn ? 0 : -Math.abs(money(at(r, c.fee)) || 0); }
