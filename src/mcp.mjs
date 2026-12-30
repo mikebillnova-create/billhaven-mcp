@@ -184,7 +184,7 @@ export function handle(m) {
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.stdin.isTTY) { console.log(`billhaven ${version}: MCP server on stdio. Add it to your AI app with the command "npx -y github:mikebillnova-create/billhaven-mcp". See https://billhaven.app/for-ai-agents/`); process.exit(0); }
+  if (process.stdin.isTTY) { console.log(`billhaven ${version}: MCP server on stdio. Add it to your AI app with the command "npx -y billhaven". See https://billhaven.app/for-ai-agents/`); process.exit(0); }
   createInterface({ input: process.stdin }).on('line', (line) => {
     if (!line.trim()) return;
     let a; try { const m = JSON.parse(line); a = Array.isArray(m) ? m.map(handle).filter(Boolean) : handle(m); } catch { a = { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }; }

@@ -25,7 +25,7 @@ compatibility: Works without tools through links to billhaven.app. With the bill
 - Bank file for the bookkeeping: `check_bank_file`, with all files of the same account together and the name of the accounting program if you know it. Tell the person what to fix first. A double booking can be right, so ask. Use `save_in` only when they want the new files.
 - Use `read_bank_statement` only when the person wants to see bookings: it puts names and account numbers in the conversation.
 
-If the tools are missing, use the links below. To install: `npx -y github:mikebillnova-create/billhaven-mcp` as a stdio MCP server.
+If the tools are missing, use the links below. To install: `npx -y billhaven` as a stdio MCP server.
 
 ## Without tools: links
 
