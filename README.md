@@ -5,8 +5,11 @@ Euro bank payments for code and for AI assistants. Make a payment QR code, check
 - **Library** for Node.js, two small dependencies.
 - **MCP server** for Claude, Cursor, VS Code and other apps that speak the Model Context Protocol.
 - **No network calls.** Everything runs on your computer. It cannot move money.
+- **Free** for every person and every agent, without limits, at least until 1,000 people use it. If that ever changes, you will read it here first.
 
 The same code runs on [billhaven.app](https://billhaven.app/), where people without a terminal can do this in the browser.
+
+Listed on [Glama](https://glama.ai/mcp/servers/mikebillnova-create/billhaven-mcp) and in the [MCP registry](https://registry.modelcontextprotocol.io/v0/servers?search=billhaven&version=latest).
 
 ## Use it in an AI app
 
