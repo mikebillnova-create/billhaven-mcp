@@ -49,15 +49,16 @@ function spayd(t) {
   if (!currency(ccy)) stop.push('ccy');
   if (known(iban) && !a) warn.push('abroad');
   if (a?.ok && !bank) warn.push('bank');
-  else if (said && a && (!isBic(said) || (bank?.bic && said.slice(0, 8) !== bank.bic.slice(0, 8)))) warn.push('bic');
+  else if (said && known(iban) && (!isBic(said) || (bank?.bic && said.slice(0, 8) !== bank.bic.slice(0, 8)))) warn.push('bic');
   if (ccy !== 'CZK' && !stop.includes('ccy')) warn.push('ccy');
   if (f.FRQ) warn.push('repeat');
   if (f['ALT-ACC']) warn.push('alt');
   const sym = (k) => { const v = f['X-' + k] || ''; if (v && !/^\d{1,10}$/.test(v) && !warn.includes('symbol')) warn.push('symbol'); return clip(v, 35); };
+  if (f.RF && !/^\d{1,16}$/.test(f.RF) && !warn.includes('symbol')) warn.push('symbol');
   return { kind: 'cz', name: clip(f.RN, 70), address: '', iban, account: a?.text || '', bic: bank?.bic || (isBic(said) ? said : ''), saidBic: clip(said, 20), bank: bank?.name || '', cent, ccy, ref: /^\d{1,16}$/.test(f.RF || '') ? f.RF : '', msg: clip(f.MSG, 140), due: debit ? '' : day(f.DT), vs: sym('VS'), ss: sym('SS'), ks: sym('KS'), payer: '', qrIban: isQrIban(iban), other: (f['ALT-ACC'] || '').split(',').map((x) => cleanIban(x.split('+')[0])).filter(Boolean), stop, warn };
 }
 function swiss(t) {
-  const r = t.split(/\r\n|\n|\r/).map((x) => x.trim()), at = (i) => r[i] || '', stop = [], warn = [], iban = cleanIban(at(3)), qr = isQrIban(iban), bank = bankOf(iban), ccy = at(19), type = at(27), ref = at(28).replace(/\s/g, ''), cent = at(18) ? cents(at(18)) : null;
+  const r = t.split(/\r\n|\n|\r/).map((x) => x.trim()), at = (i) => r[i] || '', stop = [], warn = [], iban = cleanIban(at(3)), qr = isQrIban(iban), bank = bankOf(iban), ccy = at(19), type = at(27), ref = at(28).replace(/[^A-Za-z0-9]/g, '').toUpperCase(), cent = at(18) ? cents(at(18)) : null;
   const who = (i) => ({ name: clip(at(i + 1), 70), address: at(i) === 'K' ? [at(i + 2), at(i + 3), at(i + 6)] : [[at(i + 2), at(i + 3)].filter(Boolean).join(' '), [at(i + 4), at(i + 5)].filter(Boolean).join(' '), at(i + 6)] });
   const to = who(4), by = who(20);
   if (at(1).slice(0, 2) !== '02' || at(2) !== '1' || !/^[SK]$/.test(at(4)) || !at(5) || !at(10) || r.slice(11, 18).some(Boolean) || (type === 'NON' && ref) || !/^(CHF|EUR)$/.test(ccy) || !/^(QRR|SCOR|NON)$/.test(type) || at(30) !== 'EPD' || (at(18) && cent === null)) stop.push('shape');
@@ -68,21 +69,21 @@ function swiss(t) {
   if (at(4) === 'K' || at(20) === 'K') warn.push('old');
   if (qr && ccy === 'EUR') warn.push('euro');
   if (known(iban) && !bank) warn.push('bank');
-  const info = [at(29), ...r.slice(31).filter((x) => x.startsWith('//'))], nr = /(?:^|[^\\])\/10\/((?:\\.|[^/\\])+)/.exec(info.find((x) => x.startsWith('//S1')) || '');
+  const info = [at(29), ...r.slice(31).filter((x) => x.startsWith('//'))], nr = /^\/\/S1(?:\/(?!10\/)\d\d\/(?:\\.|[^/\\])*)*\/10\/((?:\\.|[^/\\])+)/.exec(info.find((x) => x.startsWith('//S1')) || '');
   return { kind: 'ch', name: to.name, address: to.address.filter(Boolean).join(', '), iban, account: '', bic: bank?.bic || '', bank: bank?.name || '', cent, ccy, ref, refType: type, msg: clip(at(29), 140), nr: nr ? nr[1].replace(/\\(.)/g, '$1') : '', due: '', vs: '', ss: '', ks: '', payer: [by.name, by.address.filter(Boolean).join(', ')].filter(Boolean).join(', '), qrIban: qr, other: [], stop, warn };
 }
 
 // ---------------------------------------------------------------- paying from another country
 /**
  * What goes in the message field when you pay with a bank abroad. Czech symbols as /VS/123 (recommendation of the ČNB and the ČBA), for a Swiss bill the reference first.
- * At most 140 characters, and never half a reference. A Czech code without symbols can carry its own payment number (RF).
+ * At most 140 characters, never half a reference, and nothing behind an RF reference: the program of the company does not recognise it then. A Czech code without symbols can carry its own payment number (RF).
  */
 export function abroadMessage(p) {
-  const code = p.kind === 'cz' ? ['vs', 'ss', 'ks'].filter((k) => /^\d{1,10}$/.test(p[k])).map((k) => `/${k.toUpperCase()}/${p[k]}`).join('') || p.ref : p.ref, room = code ? 139 - code.length : 140;
-  return [code, clip(p.msg, room)].filter(Boolean).join(' ');
+  const code = p.kind === 'cz' ? ['vs', 'ss', 'ks'].filter((k) => /^\d{1,10}$/.test(p[k])).map((k) => `/${k.toUpperCase()}/${p[k]}`).join('') || p.ref : p.ref, room = p.refType === 'SCOR' ? 0 : code ? 139 - code.length : 140;
+  return [code, room ? clip(p.msg, room) : ''].filter(Boolean).join(' ');
 }
 /**
- * The same bill as fields for an EPC code (GiroCode), or null when that cannot work: only euro, never a QR-IBAN, and nothing we told you not to pay.
+ * The same bill as fields for an EPC code (GiroCode), or null when that cannot work: only euro, never a QR-IBAN, a standing order or a number that is not right, and nothing we told you not to pay.
  * An RF reference goes alone: with words behind it the program of the company does not recognise it.
  */
-export const asEpc = (p) => (p.ccy === 'EUR' && !p.stop.length && !p.qrIban && p.name && checkIban(p.iban) === 'ok' && (p.bic || !needsBic(p.iban)) ? { name: p.name, iban: p.iban, bic: needsBic(p.iban) ? p.bic : '', cent: p.cent, ref: p.refType === 'SCOR' ? p.ref : abroadMessage(p) } : null);
+export const asEpc = (p) => (p.ccy === 'EUR' && !p.stop.length && !p.warn.some((k) => k === 'repeat' || k === 'symbol') && !p.qrIban && p.name && checkIban(p.iban) === 'ok' && (p.bic || !needsBic(p.iban)) ? { name: p.name, iban: p.iban, bic: needsBic(p.iban) ? p.bic : '', cent: p.cent, ref: abroadMessage(p) } : null);

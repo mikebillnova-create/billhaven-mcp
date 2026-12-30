@@ -1,6 +1,6 @@
 // Tsjechische en Zwitserse betaalcodes. Voorbeelden: ČBA-standaard 1.2 §5.2, qr-platba.cz, SIX "samples-data-schema" (Nr. 1) en ČNB-aanbeveling over symbolen. Gebruik: node --test test/landqr.test.mjs
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { parseLandQr as lees, czIban, czAccount, bankOf, isQrIban, validQrr, abroadMessage, asEpc } from '../src/landqr.mjs'; import { checkIban, parseEpc, epc } from '../src/core.mjs';
+import { parseLandQr as lees, czIban, czAccount, bankOf, isQrIban, validQrr, abroadMessage, asEpc } from '../src/landqr.mjs'; import { checkIban, parseEpc, epc, readText } from '../src/core.mjs';
 const CZ = 'SPD*1.0*ACC:CZ3301000000000002970297*AM:555.55*CC:CZK*RF:7004139146*X-VS:0987654321*X-SS:1234567890*X-KS:0558*DT:20210430*MSG:PRISPEVEK NA NADACI';
 const ch = (o = {}) => { const r = ['SPC', '0200', '1', o.iban ?? 'CH6431961000004421557', o.adr ?? 'S', 'Health insurance fit&kicking', 'Am Wasser', '1', '3000', 'Bern', 'CH', '', '', '', '', '', '', '', o.am ?? '111.00', o.ccy ?? 'CHF', 'S', 'Sarah Beispiel', 'Mustergasse', '1', '3600', 'Thun', 'CH', o.type ?? 'QRR', o.ref ?? '000008207791225857421286694', o.msg ?? 'Premium calculation July 2020', 'EPD', ...(o.rest || [])]; return r.join(o.nl ?? '\n'); };
 test('QR platba: officieel voorbeeld', () => {
@@ -47,7 +47,7 @@ test('betalen uit het buitenland', () => {
   const N = { type: 'SCOR', ref: 'RF18539007547034', iban: 'CH5604835012345678009', ccy: 'EUR' }, p = lees(ch(N)), e = asEpc(p);
   assert.deepEqual(parseEpc(epc(e)), { name: 'Health insurance fit&kicking', iban: N.iban, bic: 'UBSWCHZH80A', cent: 11100, ref: 'RF18539007547034' }, 'een RF-kenmerk gaat zonder woorden erachter');
   assert.equal(asEpc(lees(ch({ ccy: 'EUR' }))), null, 'nooit met een QR-IBAN'); assert.equal(asEpc(lees(ch({ ...N, ccy: 'CHF' }))), null); assert.equal(asEpc(lees(ch({ ...N, ref: 'RF19539007547034' }))), null, 'niet als we zeggen: betaal niet');
-  const lang = lees(ch({ ...N, msg: 'x'.repeat(140) })), m = abroadMessage(lang); assert.ok(m.length <= 140 && m.startsWith('RF18539007547034 x'));
+  const lang = lees(ch({ ...N, msg: 'x'.repeat(140) })), m = abroadMessage(lang); assert.ok(m === 'RF18539007547034');
 });
 test('banken en vormen', () => {
   assert.equal(bankOf('CZ6508000000192000145399').name, 'Česká spořitelna, a.s.'); assert.equal(bankOf('LI21088100002324013AA').bic, 'BLFLLI2X'); assert.equal(bankOf('CH0930000001234567890').name, 'PostFinance AG'); assert.equal(bankOf('NL91ABNA0417164300'), null);
@@ -66,3 +66,9 @@ test('tegenlezing 29-12: kenmerk, BIC, munt en land gaan niet stil fout', () => 
   assert.equal(czIban('19-2000 145 399/0800'), 'CZ6508000000192000145399'); assert.equal(czIban('19\u20132000145399/0800'), 'CZ6508000000192000145399'); assert.equal(s('ACC:CZ9106000000000000000123*FRQ:1M*DT:20270101').due, '2027-01-01'); assert.equal(lees('SCD*1.0*ACC:CZ9106000000000000000123*DT:20270101').due, '');
   assert.equal(bankOf('CH8430334000000000001')?.name.includes('Yapeal') || bankOf('CH8430334000000000001')?.name, true, 'bank zonder BIC staat wel in de lijst');
 });
+test('second reading of 1.4.0: numbers that are not right are named, and nothing is lost', () => {
+  const Z = 'SPD*1.0*ACC:CZ6508000000192000145399*AM:100.00*CC:CZK'; assert.ok(lees(Z + '*RF:INV-42').warn.includes('symbol'));
+  assert.ok(lees('SPD*1.0*ACC:CH5604835012345678009+POFICHBEXXX*AM:100.00*CC:EUR').warn.includes('bic'));
+  assert.equal(asEpc(lees('SPD*1.0*ACC:DE89370400440532013000*AM:10.00*CC:EUR*RN:Firma*FRQ:1M')), null); assert.ok(asEpc(lees('SPD*1.0*ACC:DE89370400440532013000*AM:10.00*CC:EUR*RN:Firma')));
+});
+test('a bill text that starts with SPC is still a bill text', () => { const r = readText('SPC\nRechnung DE89370400440532013000\nBetrag: 100,00 EUR\n'); assert.deepEqual([r.iban, r.cent], ['DE89370400440532013000', 10000]); });

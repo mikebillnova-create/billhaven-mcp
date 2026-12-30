@@ -2209,7 +2209,7 @@ function czAccount(iban) {
   return { text: `${pre && pre + "-"}${nr || "0"}/${m[1]}`, bank: m[1], ok: mod11(m[2]) && mod11(m[3]) && (nr.match(/[1-9]/g) || []).length >= 2 };
 }
 function czIban(text2) {
-  const m = /^(?:(\d{1,6})\s*-\s*)?(\d{2,10})\s*\/\s*(\d{4})$/.exec(String(text2 ?? "").replace(/[\u2010-\u2015]/g, "-").replace(/(?<=\d) (?=\d)/g, "").trim());
+  const m = /^(?:(\d{1,6})\s*-\s*)?(\d{2,10})\s*\/\s*(?!0000)(\d{4})$/.exec(String(text2 ?? "").replace(/[\u2010-\u2015]/g, "-").replace(/(?<=\d) (?=\d)/g, "").trim());
   if (!m) return "";
   const b = m[3] + (m[1] || "").padStart(6, "0") + m[2].padStart(10, "0"), iban = `CZ${String(98 - mod97(b + "CZ00")).padStart(2, "0")}${b}`;
   return czAccount(iban).ok ? iban : "";
@@ -2285,7 +2285,9 @@ var OUT = /^(af|afschrijving(en)?|debet|debit|d|s|soll|dbit|out|lastschrift)$/i;
 function heading(rows, at) {
   const head = rows[at].map((k) => k.trim().toLowerCase()), find = (re) => head.findIndex((k) => re.test(k)), all = (re) => head.flatMap((k, i2) => re.test(k) ? [i2] : []);
   if (head.length < 2 || head.length > 200) return null;
-  let amount2 = find(/^(bedrag|amount|betrag|transactiebedrag|montant|importe|importo|objem|zaúčtovaná částka|částka v měně účtu|castka|částka|umsatz(?!typ|art|anz))/);
+  let amount2 = find(/^(bedrag|amount|betrag|transactiebedrag|montant|importe|importo|umsatz(?!typ|art|anz))/);
+  const cz2 = head.some((k) => /^(částka|castka|objem|zaúčtovan|proti[úu][čc]|m[ěe]na( [úu][čc]tu)?$|číslo (proti)?účtu|cislo (proti)?uctu|kód banky|kod banky|datum (proveden|zaúčtov|zauctov|splatnosti))/.test(k));
+  if (amount2 < 0 && cz2) amount2 = [/^zaúčtovaná částka/, /^částka v měně účtu/, /^(částka|castka|objem)(?!.*(poplat|původn|puvodn))/].map(find).find((i2) => i2 >= 0) ?? -1;
   const wise = { from: find(/^source amount/), to: find(/^target amount/), fee: find(/^source fee amount/), fromCcy: find(/^source currency/), toCcy: find(/^target currency/) }, both = amount2 < 0 && wise.from >= 0 && wise.to >= 0;
   if (both) amount2 = wise.from;
   if (amount2 < 0) amount2 = find(/^(gross|brutto|bruto)$/);
@@ -2295,18 +2297,19 @@ function heading(rows, at) {
     credit: find(/^(credit|crédit|haben|gutschrift|bijschrijving|paid in|money in)\b(?!.*debit)/),
     debit: find(/^(debit|débit|debet|soll|belastung|lastschrift|afschrijving|paid out|money out)\b(?!.*credit)/),
     dir: find(/af ?\/? ?bij|debit ?\/? ?credit|credit ?\/? ?deb[ie]t|soll ?\/ ?haben|^dc$|direction/),
-    date: [/^datum splatnosti/, /^(completed date|date completed|finished on|booking date|buchungstag|buchungsdatum|datum|date)/, /datum|date|buchung(stag)?$/].map(find).find((i2) => i2 >= 0) ?? -1,
+    date: [/^datum (zaúčtov|zauctov)/, /^datum proveden/, /^(completed date|date completed|finished on|booking date|buchungstag|buchungsdatum|datum|date)/, /datum|date|buchung(stag)?$/].map(find).find((i2) => i2 >= 0) ?? -1,
     state: find(/^(status|state|info)$/),
     ...both && { wise },
     fee: both ? wise.fee : head.includes("balance") ? find(/^fee$/) : -1,
     net: find(/^(net|netto)$/),
     memo: find(/^balance impact$/),
     balance: find(/^(saldo na |running balance$|balance$)/),
-    account: find(/^(auftragskonto|iban\/bban|rekening|rekeningnummer|account|account name)$/),
+    cz: cz2,
+    account: find(/^(auftragskonto|iban\/bban|rekening|rekeningnummer|account|account name|číslo účtu|cislo uctu)$/),
     iban: find(/^(tegenrekening|partner iban|counterparty$|payee account number|account number|kontonummer|beneficiary iban|protiúčet|protiucet|číslo protiúčtu|číslo účtu protistrany|iban$)/),
     code: find(/^(kód banky|kod banky protiuctu)$/),
     names: all(/^(naam \/ omschrijving|naam tegenpartij|naam|name|partner name|counterparty name|payer( name)?|payee( name)?|merchant|beg[uü]n?e?stigter|beguenstigter|auftraggeber|empf[aä]e?nger|zahlungspflichtig|zahlungsempf|source name|target name|název protiúčtu|nazev protiuctu|název protistrany)/),
-    texts: all(/^(mededelingen|omschrijving(-\d)?|description|verwendungszweck|payment reference|reference|betalingskenmerk|invoice number|remittance|note|zpráva|zpráva pro příjemce|popis pro prijemce|vs|variabilní symbol)$/),
+    texts: all(/^(mededelingen|omschrijving(-\d)?|description|verwendungszweck|payment reference|reference|betalingskenmerk|invoice number|remittance|note|zpráva|zpráva pro příjemce|popis pro prijemce|variabilní symbol)$/).concat(cz2 ? all(/^vs$/) : []),
     ccy: head.flatMap((k, i2) => /^(currency|valuta|valutacode|munt|muntsoort|devise|devies|w.{1,2}hrung|m[ěe]na( [úu][čc]tu)?)$/.test(k) ? [i2] : [])
   };
   const cols = c.amount >= 0 ? [c.amount] : c.credit >= 0 ? [c.credit, c.debit].filter((i2) => i2 >= 0) : [];
@@ -2321,8 +2324,13 @@ function headless(rows) {
   return null;
 }
 var UNIT = /\b(aed|aud|bgn|brl|cad|chf|cny|czk|dkk|gbp|hkd|huf|ils|inr|isk|jpy|nok|nzd|pln|ron|sek|sgd|thb|try|usd|zar)\b/i;
-var unitOf = (c, above) => (UNIT.exec(`${c.head?.[c.amount] || ""} ${c.head?.[c.credit] || ""}`) || UNIT.exec(above.map((r) => /(?:w.{1,2}hrung|currency|munt|muntsoort|devises?|m[eě]na)\W{1,4}([a-z]{3})\b/i.exec(r.join(" "))?.[1]).find(Boolean) || ""))?.[1].toUpperCase() || "EUR";
+var crowns = (s) => s.replace(new RegExp("\\bkč(?!\\p{L})", "giu"), "CZK");
+var unitOf = (c, above) => (UNIT.exec(crowns(`${c.head?.[c.amount] || ""} ${c.head?.[c.credit] || ""}`)) || UNIT.exec(above.map((r) => /(?:w.{1,2}hrung|currency|munt|muntsoort|devises?|m[eě]na(?: [úu][čc]tu)?)\W{1,4}([a-z]{3})\b/i.exec(crowns(r.join(" ")))?.[1]).find(Boolean) || ""))?.[1].toUpperCase() || (c.cz ? "CZK" : "EUR");
 var NOT_BOOKED = /vorgemerkt|pending|revert|declin|failed|cancel|refunded|denied|expired|on hold|geweigerd|geannuleerd|refus|storniert/i;
+var other = (nr, bank, cz2, ccy) => {
+  const x2 = cz2 && bank && nr && !nr.includes("/") ? `${nr}/${bank}` : nr;
+  return cz2 && ccy === "CZK" && czIban(x2) || (cz2 && /^\d[\d -]*(\/\d{4})?$/.test(x2) ? x2 : cleanIban(nr));
+};
 function csvTable(text2) {
   let best = null;
   const start = text2.length > 2e5 ? text2.slice(0, 2e5) : text2;
@@ -2341,12 +2349,12 @@ function csvTable(text2) {
     }
   }
   if (!best) throw new Error("columns");
-  const { c } = best, every2 = parseCsv(text2, best.sep), rows = every2.slice(best.from), unit = c.ccy?.length ? "EUR" : unitOf(c, every2.slice(0, best.from)), cell2 = (r, i2) => i2 >= 0 ? (r[i2] || "").trim() : "", at = (r, i2) => cell2(r, i2 ?? -1), money = (s) => /^[+-]?0+([.,]0+)?$/.test(s) ? 0 : signed(s);
+  const { c } = best, every2 = parseCsv(text2, best.sep), rows = every2.slice(best.from), unit = c.ccy?.length && !c.cz ? "EUR" : unitOf(c, every2.slice(0, best.from)), cell2 = (r, i2) => i2 >= 0 ? (r[i2] || "").trim() : "", at = (r, i2) => cell2(r, i2 ?? -1), money = (s) => /^[+-]?0+([.,]0+)?$/.test(s) ? 0 : signed(s);
   const slash = rows.map((r) => /^(\d{1,2})\/(\d{1,2})\/\d{4}/.exec(at(r, c.date))).filter(Boolean), us = slash.some((m) => +m[2] > 12) && !slash.some((m) => +m[1] > 12);
-  const skip = /* @__PURE__ */ new Set([c.amount, c.credit, c.debit, c.balance, c.fee, c.net, c.date, c.account, ...c.skip || [], ...(c.head || []).flatMap((k, i2) => /datum|\bdate\b|buchungstag|valuta|wertstellung|(created|finished) on$|amount|betrag|bedrag|saldo|balance/.test(k) && !/ref|kenmerk|betreff|n[ru]m|number|omschr|descr|invoice|factuur|rechnung/.test(k) ? [i2] : [])]);
+  const skip = /* @__PURE__ */ new Set([c.amount, c.credit, c.debit, c.balance, c.fee, c.net, c.date, c.account, ...c.skip || [], ...(c.head || []).flatMap((k, i2) => /datum|\bdate\b|buchungstag|valuta|wertstellung|(created|finished) on$|amount|betrag|bedrag|částka|castka|objem|poplat|saldo|balance/.test(k) && !/ref|kenmerk|betreff|n[ru]m|number|omschr|descr|invoice|factuur|rechnung/.test(k) ? [i2] : [])]);
   const out = [], unread = [], names = c.names || [], own = (k, re) => re.test(c.head?.[k] || "");
   rows.forEach((r, k) => {
-    let cent2 = c.amount >= 0 ? money(cell2(r, c.amount)) : null, ccy = (c.ccy || []).map((i2) => cell2(r, i2)).find((x2) => /^[A-Z]{3}$/.test(x2) && x2 !== "EUR") || unit, fee = 0;
+    let cent2 = c.amount >= 0 ? money(cell2(r, c.amount)) : null, own3 = (c.ccy || []).map((i2) => crowns(cell2(r, i2)).toUpperCase()).filter((x2) => /^[A-Z]{3}$/.test(x2)), ccy = own3.find((x2) => x2 !== "EUR") || own3[0] || unit, fee = 0;
     if (c.amount < 0) {
       const plus = signed(cell2(r, c.credit)), min = signed(cell2(r, c.debit));
       cent2 = plus ? Math.abs(plus) : min ? -Math.abs(min) : [c.credit, c.debit].some((i2) => money(cell2(r, i2)) === 0) ? 0 : null;
@@ -2369,7 +2377,7 @@ function csvTable(text2) {
     }
     const status = NOT_BOOKED.test(at(r, c.state)) || c.wise && /neutral/i.test(at(r, c.dir)) || /memo/i.test(at(r, c.memo)) ? "pending" : "";
     const side = names.filter((i2) => own(i2, cent2 < 0 ? /payee|target|empf|beg/ : /payer|source|auftrag|pflichtig/)), name = [...side, ...names.filter((i2) => !own(i2, cent2 < 0 ? /payer|source|pflichtig/ : /payee|target|zahlungsempf/))].map((i2) => cell2(r, i2)).find(Boolean) || "";
-    const texts = (c.texts || []).map((i2) => cell2(r, i2)).filter(Boolean), row = { nr: k + 1, line: r.line, date, value: date, cent: cent2, ccy, name, iban: czIban([at(r, c.iban), at(r, c.code)].filter(Boolean).join("/")) || cleanIban(at(r, c.iban)), text: tidy([...new Set(texts)].join(" ")), ref: "", account: at(r, c.account), status, balance: money(at(r, c.balance)), all: r.filter((_, i2) => !skip.has(i2)).join(" ").replace(/\s+/g, " ").trim() };
+    const texts = (c.texts || []).map((i2) => cell2(r, i2)).filter(Boolean), row = { nr: k + 1, line: r.line, date, value: date, cent: cent2, ccy, name, iban: other(at(r, c.iban), at(r, c.code), c.cz, ccy), text: tidy([...new Set(texts)].join(" ")), ref: "", account: at(r, c.account), status, balance: money(at(r, c.balance)), all: r.filter((_, i2) => !skip.has(i2)).join(" ").replace(/\s+/g, " ").trim() };
     if (fee && !status) row.fee = fee;
     out.push(row);
     if (row.fee) out.push({ ...row, cent: fee, name: "", iban: "", text: `Fee ${row.text || row.name}`.trim(), all: "", balance: null, fee: 0, isFee: true });
@@ -2449,7 +2457,7 @@ function camtRows(xml) {
       const bank = first(head, /<AcctSvcrRef>([^<]+)</) || first(head, /<NtryRef>([^<]+)</), empty = /<(TxDtls|NtryDtls)\s*(\/>|>\s*<\/\1>)/.test(n);
       const each = parts2.map(money), split = parts2.length > 1 && each.every((b) => b && b.ccy === whole.ccy) && each.reduce((a, b) => a + b.cent, 0) === whole.cent;
       (split ? parts2 : [parts2.length === 1 ? parts2[0] : n]).forEach((d, i2) => {
-        const out = /<CdtDbtInd>\s*DBIT/.test(head), b = split ? each[i2] : whole, other = part(d, out ? "Cdtr" : "Dbtr");
+        const out = /<CdtDbtInd>\s*DBIT/.test(head), b = split ? each[i2] : whole, other2 = part(d, out ? "Cdtr" : "Dbtr");
         const text2 = [...every(d, /<Ustrd>([^<]*)</g), ...blocks(d, "CdtrRefInf").map((b3) => first(b3.body, /<Ref>([^<]*)</)).filter(Boolean)];
         rows.push({
           nr,
@@ -2460,7 +2468,7 @@ function camtRows(xml) {
           value: date("ValDt"),
           cent: out ? -b.cent : b.cent,
           ccy: b.ccy,
-          name: first(other, /<Nm>([^<]+)</),
+          name: first(other2, /<Nm>([^<]+)</),
           iban: first(part(d, out ? "CdtrAcct" : "DbtrAcct"), /<IBAN>([^<]+)</),
           text: text2.join(" ") || first(n, /<AddtlNtryInf>([^<]*)</),
           ref: every(d, /<EndToEndId>([^<]*)</g).filter((r) => r !== "NOTPROVIDED").join(" "),
@@ -2565,44 +2573,55 @@ var unmix = (t) => {
   });
   return s.join("");
 };
-var GPC_CCY = { "00203": "CZK", "00978": "EUR", "00840": "USD", "00826": "GBP", "00756": "CHF", "00985": "PLN", "00348": "HUF" };
+var GPC_CCY = Object.fromEntries("036AUD 124CAD 156CNY 203CZK 208DKK 344HKD 348HUF 356INR 376ILS 392JPY 398KZT 554NZD 578NOK 643RUB 702SGD 710ZAR 752SEK 756CHF 764THB 784AED 826GBP 840USD 941RSD 946RON 949TRY 975BGN 978EUR 980UAH 985PLN".split(" ").map((x2) => ["0" + x2.slice(0, 3), x2.slice(3)]));
+var gpcCcy = (kind) => {
+  const k = kind.slice(1);
+  return GPC_CCY[k] || (/^0\d*[1-9]\d*$/.test(k) || /^2\d{3}$/.test(k) ? "XXX" : "CZK");
+};
 function gpcRows(text2) {
   const lines = String(text2).split(/\r\n|\n|\r/).map((l, i2) => ({ t: l, line: i2 + 1, k: l.slice(0, 3) }));
   if (!lines.some(({ t }) => /^074[\d ]{16}.{20}\d{6}[\d ]{14}[+\- 0]/.test(t))) throw new Error("gpc");
-  const at = (l, a, b) => l.t.slice(a - 1, b), num = (x2) => x2.replace(/ /g, "0").padEnd(16, "0"), day2 = (x2) => {
+  const at = (l, a, b) => l.t.slice(a - 1, b), num = (x2) => x2.trim().replace(/ /g, "0").padStart(16, "0"), day2 = (x2) => {
     const m = /^(\d{2})(\d{2})(\d{2})$/.exec(x2);
     return m && isoDate(`${m[1]}.${m[2]}.20${m[3]}`) || "";
   };
-  const money = (x2) => /^ *\d+ *$/.test(x2) ? Number(x2) : null, real = (x2) => /[1-9]/.test(x2) && mod11(x2.slice(0, 6)) && mod11(x2.slice(6)), own = lines.filter((l) => l.k === "074").map((l) => num(at(l, 4, 19)));
-  const vote = (l) => l.reduce((n, x2) => n + real(unmix(x2)) - real(x2), 0), mixed = (vote(own) || vote(lines.filter((l) => l.k === "075").map((l) => num(at(l, 20, 35))))) > 0, plain = (x2) => mixed ? unmix(num(x2)) : num(x2);
+  const money = (x2) => /^ *\d+ *$/.test(x2) ? Number(x2) : null, real = (x2) => (x2.slice(6).match(/[1-9]/g) || []).length > 1 && mod11(x2.slice(0, 6)) && mod11(x2.slice(6)), heads = lines.filter((l) => l.k === "074"), own = heads.map((l) => num(at(l, 4, 19)));
+  const vote = (l) => l.reduce((n, x2) => n + real(unmix(x2)) - real(x2), 0), zeros = (x2) => x2.search(/[1-9]|$/), start = (l, x2) => {
+    const m = /^(CZ\d\d)(\d{4})$/.exec(at(l, 115, 122));
+    return m && czIban(`${x2.slice(0, 6)}-${x2.slice(6)}/${m[2]}`).startsWith(m[1]) ? 1 : 0;
+  };
+  const mixed = (heads.reduce((n, l, i2) => n + start(l, unmix(own[i2])) - start(l, own[i2]), 0) || vote(own) || vote(lines.filter((l) => l.k === "075").map((l) => num(at(l, 20, 35)))) || own.reduce((n, x2) => n + (real(x2) && real(unmix(x2)) ? zeros(unmix(x2)) - zeros(x2) : 0), 0)) > 0, plain = (x2) => mixed ? unmix(num(x2)) : num(x2);
   const short = (x2) => [x2.slice(0, 6).replace(/^0+/, ""), x2.slice(6).replace(/^0+/, "")].filter(Boolean).join("-");
   const rows = [], statements = [], unread = [];
   let now = null, row = null, nr = 0;
+  const tail = lines.findLast((l) => l.t.trim()), short0 = tail.k === "074" && tail.t.length < 75 || tail.k === "075" && tail.t.length < 122 ? tail : null;
   for (const l of lines) {
     if (l.k === "074") {
       const n = plain(at(l, 4, 19)), land = /^CZ\d{2}(\d{4})$/.exec(at(l, 115, 122)), sign2 = (p) => at(l, p, p) === "-" ? -1 : 1, saldo = (a) => {
         const c = money(at(l, a, a + 13));
         return c === null ? null : c * sign2(a + 14) || 0;
       };
-      now = { account: land && czIban(`${n.slice(0, 6)}-${n.slice(6)}/${land[1]}`) || short(n), ccy: "CZK", open: saldo(46), close: saldo(61), sum: 0, from: "", to: "", end: day2(at(l, 109, 114)) };
+      now = { account: land && czIban(`${n.slice(0, 6)}-${n.slice(6)}/${land[1]}`) || short(n), ccy: "", open: saldo(46), close: saldo(61), sum: 0, by: {}, from: "", to: "", end: day2(at(l, 109, 114)) };
       statements.push(now);
       row = null;
     } else if (l.k === "075") {
       nr++;
       row = null;
       const cent2 = money(at(l, 49, 60)), code = at(l, 61, 61);
-      if (!now || cent2 === null || !/[1-5]/.test(code)) {
+      if (!now || cent2 === null || !/[1-5]/.test(code) || l === short0) {
         unread.push(l.line);
         continue;
       }
-      const kind = at(l, 118, 122), other = plain(at(l, 20, 35)), bank = at(l, 74, 77), sym = (a, b) => at(l, a, b).trim().replace(/^0+/, ""), value = day2(at(l, 92, 97)), ks = sym(78, 81), ss = sym(82, 91);
-      row = { nr, line: l.line, st: now, code, bank: at(l, 36, 48).trim(), date: day2(at(l, 123, 128)) || value || now.end, value, cent: cent2, ccy: GPC_CCY[kind] || (/^.2\d(01|02)$/.test(kind) ? "XXX" : "CZK"), name: tidy(at(l, 98, 117)), iban: /[1-9]/.test(other) ? /[1-9]/.test(bank) && czIban(`${other.slice(0, 6)}-${other.slice(6)}/${bank}`) || short(other) : "", words: [], ref: sym(62, 71), symbols: [ks && `KS ${at(l, 78, 81)}`, ss && `SS ${ss}`], account: now.account, status: /[345]/.test(code) ? "reversal" : "" };
-      if (row.ccy !== "CZK") now.ccy = row.ccy;
+      const kind = at(l, 118, 122), other2 = plain(at(l, 20, 35)), bank = at(l, 74, 77), sym = (a, b) => at(l, a, b).trim().replace(/^0+/, ""), value = day2(at(l, 92, 97)), ks = sym(78, 81), ss = sym(82, 91);
+      row = { nr, line: l.line, st: now, code, bank: at(l, 36, 48).trim(), date: day2(at(l, 123, 128)) || value || now.end, value, cent: cent2, ccy: gpcCcy(kind), name: tidy(at(l, 98, 117)), iban: /[1-9]/.test(other2) ? /[1-9]/.test(bank) && czIban(`${other2.slice(0, 6)}-${other2.slice(6)}/${bank}`) || short(other2) + (/[1-9]/.test(bank) ? `/${bank}` : "") : "", words: [], ref: sym(62, 71), symbols: [ks && `KS ${at(l, 78, 81)}`, ss && `SS ${ss}`], account: now.account, status: /[345]/.test(code) ? "reversal" : "" };
+      if (now.ccy && now.ccy !== row.ccy) now.mixed = true;
+      now.ccy = row.ccy;
+      now.by[code] = (now.by[code] || 0) + cent2;
       rows.push(row);
     } else if (row && /^07[689]$/.test(l.k)) row.words.push(...(l.k === "076" ? [l.t.slice(35)] : [at(l, 4, 38), at(l, 39, 73), l.t.slice(73)]).map((w) => w.trim()));
   }
   const codes = new Set(rows.map((r) => r.code)), usual = { 1: -1, 2: 1, 3: 1, 4: 1, 5: -1 }, sporitelna = { ...usual, 4: -1 };
-  const fits = (d) => statements.filter((s) => s.open !== null && s.open + rows.reduce((n, r) => n + (r.st === s ? r.cent * d[r.code] : 0), 0) === s.close).length;
+  const fits = (d) => statements.filter((s) => s.open !== null && s.open + Object.entries(s.by).reduce((n, [c, cent2]) => n + cent2 * d[c], 0) === s.close).length;
   const sign = codes.has("3") ? sporitelna : codes.has("5") || !codes.has("4") || fits(usual) >= fits(sporitelna) ? usual : sporitelna;
   for (const r of rows) {
     const s = r.st, words = r.words.filter(Boolean).join(" ");
@@ -2615,12 +2634,17 @@ function gpcRows(text2) {
     for (const k of ["st", "code", "words", "symbols"]) delete r[k];
   }
   for (const s of statements) {
+    if (s.mixed) s.open = s.close = null;
+    s.ccy ||= "CZK";
+    delete s.by;
+    delete s.mixed;
     s.end ||= s.to;
     s.from ||= s.end;
     s.to ||= s.end;
   }
-  return { rows, accounts: [...new Set(statements.map((s) => s.account))], statements, unread, version: "GPC", cut: false };
+  return { rows, accounts: [...new Set(statements.map((s) => s.account))], statements, unread, version: "GPC", cut: !!short0 };
 }
+var CZECH = /(?<=^|[;,\t"])\s*(?:m[ěe]na( [úu][čc]tu)?|[čc][áa]stka[^;,\t"]*|objem|proti[úu][čc]et|(č[íi]slo|n[áa]zev) (proti)?[úu]čtu|popis|zpr[áa]va[^;,\t"]*|k[óo]d banky|pozn[áa]mka|datum (proveden|zaúčtov|splatnosti)[^;,\t"]*|vs|variabiln[íi] symbol)\s*(?=[;,\t"]|$)/gi;
 function decode(bytes) {
   if (typeof bytes === "string") return bytes;
   if (bytes[0] === 255 && bytes[1] === 254 || bytes[0] === 254 && bytes[1] === 255) return new TextDecoder(bytes[0] === 255 ? "utf-16le" : "utf-16be").decode(bytes);
@@ -2633,8 +2657,8 @@ function decode(bytes) {
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
   }
-  const t = new TextDecoder("windows-1250").decode(bytes), czech = /^(UHL1|074[\d ]{16})/.test(t) || /m[ěe]na [úu][čc]tu|\bměna\b|částka|castka;|proti[úu][čc]/i.test(t.slice(0, 5e3));
-  return czech ? t : new TextDecoder("windows-1252").decode(bytes);
+  const t = new TextDecoder("windows-1250").decode(bytes.subarray(0, 5e3)), czech = /^\s*(UHL1|074[\d ]{16}.{20}\d{6}[\d ]{14}[+\- 0])/.test(t) || t.split(/[\r\n]+/).slice(0, 40).some((l) => (l.match(CZECH) || []).length > 1);
+  return new TextDecoder(czech ? "windows-1250" : "windows-1252").decode(bytes);
 }
 var received = (rows) => rows.filter((r) => r.cent > 0 && r.ccy === "EUR" && !r.status).map((r) => ({ cent: r.cent, text: [r.name, r.iban, r.text, r.ref].filter(Boolean).join(" "), date: r.date || r.value }));
 var READERS = [["camt", camtRows], ["mt940", mt940Rows], ["gpc", gpcRows]];
@@ -3412,7 +3436,7 @@ function spayd(t) {
   if (!currency(ccy)) stop.push("ccy");
   if (known(iban) && !a) warn.push("abroad");
   if (a?.ok && !bank) warn.push("bank");
-  else if (said && a && (!isBic(said) || bank?.bic && said.slice(0, 8) !== bank.bic.slice(0, 8))) warn.push("bic");
+  else if (said && known(iban) && (!isBic(said) || bank?.bic && said.slice(0, 8) !== bank.bic.slice(0, 8))) warn.push("bic");
   if (ccy !== "CZK" && !stop.includes("ccy")) warn.push("ccy");
   if (f.FRQ) warn.push("repeat");
   if (f["ALT-ACC"]) warn.push("alt");
@@ -3421,10 +3445,11 @@ function spayd(t) {
     if (v && !/^\d{1,10}$/.test(v) && !warn.includes("symbol")) warn.push("symbol");
     return clip(v, 35);
   };
+  if (f.RF && !/^\d{1,16}$/.test(f.RF) && !warn.includes("symbol")) warn.push("symbol");
   return { kind: "cz", name: clip(f.RN, 70), address: "", iban, account: a?.text || "", bic: bank?.bic || (isBic(said) ? said : ""), saidBic: clip(said, 20), bank: bank?.name || "", cent: cent2, ccy, ref: /^\d{1,16}$/.test(f.RF || "") ? f.RF : "", msg: clip(f.MSG, 140), due: debit ? "" : day(f.DT), vs: sym("VS"), ss: sym("SS"), ks: sym("KS"), payer: "", qrIban: isQrIban(iban), other: (f["ALT-ACC"] || "").split(",").map((x2) => cleanIban(x2.split("+")[0])).filter(Boolean), stop, warn };
 }
 function swiss(t) {
-  const r = t.split(/\r\n|\n|\r/).map((x2) => x2.trim()), at = (i2) => r[i2] || "", stop = [], warn = [], iban = cleanIban(at(3)), qr = isQrIban(iban), bank = bankOf(iban), ccy = at(19), type = at(27), ref = at(28).replace(/\s/g, ""), cent2 = at(18) ? cents(at(18)) : null;
+  const r = t.split(/\r\n|\n|\r/).map((x2) => x2.trim()), at = (i2) => r[i2] || "", stop = [], warn = [], iban = cleanIban(at(3)), qr = isQrIban(iban), bank = bankOf(iban), ccy = at(19), type = at(27), ref = at(28).replace(/[^A-Za-z0-9]/g, "").toUpperCase(), cent2 = at(18) ? cents(at(18)) : null;
   const who = (i2) => ({ name: clip(at(i2 + 1), 70), address: at(i2) === "K" ? [at(i2 + 2), at(i2 + 3), at(i2 + 6)] : [[at(i2 + 2), at(i2 + 3)].filter(Boolean).join(" "), [at(i2 + 4), at(i2 + 5)].filter(Boolean).join(" "), at(i2 + 6)] });
   const to = who(4), by = who(20);
   if (at(1).slice(0, 2) !== "02" || at(2) !== "1" || !/^[SK]$/.test(at(4)) || !at(5) || !at(10) || r.slice(11, 18).some(Boolean) || type === "NON" && ref || !/^(CHF|EUR)$/.test(ccy) || !/^(QRR|SCOR|NON)$/.test(type) || at(30) !== "EPD" || at(18) && cent2 === null) stop.push("shape");
@@ -3436,12 +3461,12 @@ function swiss(t) {
   if (at(4) === "K" || at(20) === "K") warn.push("old");
   if (qr && ccy === "EUR") warn.push("euro");
   if (known(iban) && !bank) warn.push("bank");
-  const info = [at(29), ...r.slice(31).filter((x2) => x2.startsWith("//"))], nr = /(?:^|[^\\])\/10\/((?:\\.|[^/\\])+)/.exec(info.find((x2) => x2.startsWith("//S1")) || "");
+  const info = [at(29), ...r.slice(31).filter((x2) => x2.startsWith("//"))], nr = /^\/\/S1(?:\/(?!10\/)\d\d\/(?:\\.|[^/\\])*)*\/10\/((?:\\.|[^/\\])+)/.exec(info.find((x2) => x2.startsWith("//S1")) || "");
   return { kind: "ch", name: to.name, address: to.address.filter(Boolean).join(", "), iban, account: "", bic: bank?.bic || "", bank: bank?.name || "", cent: cent2, ccy, ref, refType: type, msg: clip(at(29), 140), nr: nr ? nr[1].replace(/\\(.)/g, "$1") : "", due: "", vs: "", ss: "", ks: "", payer: [by.name, by.address.filter(Boolean).join(", ")].filter(Boolean).join(", "), qrIban: qr, other: [], stop, warn };
 }
 function abroadMessage(p) {
-  const code = p.kind === "cz" ? ["vs", "ss", "ks"].filter((k) => /^\d{1,10}$/.test(p[k])).map((k) => `/${k.toUpperCase()}/${p[k]}`).join("") || p.ref : p.ref, room = code ? 139 - code.length : 140;
-  return [code, clip(p.msg, room)].filter(Boolean).join(" ");
+  const code = p.kind === "cz" ? ["vs", "ss", "ks"].filter((k) => /^\d{1,10}$/.test(p[k])).map((k) => `/${k.toUpperCase()}/${p[k]}`).join("") || p.ref : p.ref, room = p.refType === "SCOR" ? 0 : code ? 139 - code.length : 140;
+  return [code, room ? clip(p.msg, room) : ""].filter(Boolean).join(" ");
 }
 
 // src/bankcheck.mjs
@@ -3774,11 +3799,12 @@ function crc(b) {
   }
   return ~c >>> 0;
 }
+var EXT = [".xml", ".csv", ".txt", ".sta", ".swi", ".940", ".gpc", ".abo", ".mt940", ".053", ".c53", ".tab"];
 function parts(input) {
   if (typeof input === "string" || input[0] !== 80 || input[1] !== 75) return [input];
   let size = 0;
   return Object.values(unzipSync(input, { filter: (z) => {
-    if (!/\.(xml|csv|txt|sta|swi|940|mt940|053|c53|tab)$/i.test(z.name) || /(^|\/)(\._|__MACOSX|readme|leesmij|liesmich)/i.test(z.name)) return false;
+    if (!EXT.some((e) => z.name.toLowerCase().endsWith(e)) || /(^|\/)(\._|__MACOSX|readme|leesmij|liesmich)/i.test(z.name)) return false;
     if ((size += z.originalSize) > 6e7) throw new Error("The files in this zip are larger than 60 MB together");
     return true;
   } }));
@@ -3887,8 +3913,8 @@ function eFactuur(xml, r = boom(xml)) {
   } else throw new Error("factuur");
   if (!Number.isFinite(f.cent) || !f.ccy) throw new Error("factuur");
   const incasso = f.machtiging || f.codes.some((c) => /^(49|59)$/.test(c));
-  const soort = /^(81|83|261|262|296|308|381|396|420|458|502|503|532)$/.test(f.type) || f.cent < 0 ? "credit" : f.cent === 0 ? "nul" : incasso ? "incasso" : f.ccy !== "EUR" || f.munt && f.munt !== "EUR" ? "valuta" : !OVER.has(f.code) ? "anders" : "betaal";
-  return { nr: f.nr, seller: f.seller, name: clip(f.acc || f.payee || f.seller, 70), iban: cleanIban(f.iban), bic: cleanIban(f.bic), cent: f.cent, ccy: f.ccy, ref: clip(f.ref || f.nr, 140), due: f.due, date: f.date, code: f.code, total: f.total, soort, meer: new Set(f.rek.map(cleanIban).filter(Boolean)).size > 1 };
+  const soort = /^(81|83|261|262|296|308|381|396|420|458|502|503|532)$/.test(f.type) || f.cent < 0 ? "credit" : f.cent === 0 ? "nul" : incasso ? "incasso" : !OVER.has(f.code) ? "anders" : f.ccy !== "EUR" || f.munt && f.munt !== "EUR" ? "valuta" : "betaal";
+  return { nr: f.nr, seller: f.seller, name: clip(f.acc || f.payee || f.seller, 70), iban: cleanIban(f.iban), bic: cleanIban(f.bic), cent: f.cent, ccy: f.munt || f.ccy, ref: clip(f.ref || f.nr, 140), due: f.due, date: f.date, code: f.code, total: f.total, soort, meer: new Set(f.rek.map(cleanIban).filter(Boolean)).size > 1 };
 }
 function keur(rijen, eigen = "") {
   const gezien = /* @__PURE__ */ new Map(), zelf = cleanIban(eigen);
@@ -4042,18 +4068,19 @@ var WHYNOT = {
   rows: "takes a limited number of rows at a time: the CSV is split",
   long: "advises one month or one quarter at a time"
 };
-var EXT = [".xml", ".zip", ".csv", ".txt", ".sta", ".swi", ".940", ".gpc", ".abo", ".mt940", ".053", ".c53", ".tab"];
+var EXT2 = [".zip", ...EXT];
 function bankFile(path2) {
   const p = realpathSync2(resolve2(String(path2 ?? "").replace(/^~(?=\/)/, homedir2())));
-  if (!EXT.includes(extname2(p).toLowerCase())) throw new Error(`Not a bank file. Allowed: ${EXT.join(" ")}`);
+  if (!EXT2.includes(extname2(p).toLowerCase())) throw new Error(`Not a bank file. Allowed: ${EXT2.join(" ")}`);
   if (statSync2(p).size > 5e7) throw new Error("File is larger than 50 MB");
   return new Uint8Array(readFileSync2(p));
 }
 var link = (path2, b) => `https://billhaven.app${path2}` + new URLSearchParams({ name: b.name, iban: b.iban, ...b.cent && { amount: euro(b.cent) }, ...b.reference && { ref: b.reference } }).toString().replace(/\+/g, "%20");
+var PAY = /* @__PURE__ */ new Set(["betaal", "valuta"]);
 var WHY = { incasso: "direct debit: the supplier collects the money", credit: "credit note", nul: "nothing left to pay", valuta: "not in euro", anders: "paid by card or another service" };
 var STOP = { twice: "one field is in the code twice, with two values", debit: "a direct debit mandate, not a payment", iban: "the account number is not valid", account: "the check digits inside the Czech account number do not match", amount: "the amount is not readable", zero: "the amount is 0.00: paid already or collected another way", ccy: "the currency does not exist", shape: "it does not follow the Swiss rules", country: "a Swiss QR-bill needs an account in Switzerland or Liechtenstein", pair: "the account number and the type of reference do not match", ref: "the check digit of the reference does not match" };
-var LOOK = { abroad: "Czech code with an account in another country", bank: "bank number not in our copy of the official list", bic: "the BIC in the code does not belong to this bank; the BIC given here is from the official list", ccy: "the Czech rules allow only CZK in this code: check the currency on the bill", repeat: "a standing order, not a single payment", alt: "the code names other accounts too", symbol: "VS, SS or KS is not a number of up to 10 digits: copy it from the bill", old: "old address format, not allowed on new bills since 22 November 2025", euro: "euro bills with a QR-IBAN are being phased out by the end of November 2027" };
-var landQr = (p) => ({ is_payment_code: true, kind: p.kind === "ch" ? "Swiss QR-bill" : "Czech QR platba", do_not_pay: p.stop.length > 0, ...p.stop.length && { why: p.stop.map((k) => STOP[k]) }, ...p.warn.length && { look_out_for: p.warn.map((k) => LOOK[k]) }, name: p.name || null, ...p.address && { address: p.address }, iban: prettyIban(p.iban), ...p.account && { czech_account: p.account }, bank: p.bank || null, bic: p.bic || null, amount: p.cent === null ? null : euro(p.cent), currency: p.ccy, ...p.ref && { reference: p.ref }, ...p.nr && { invoice: p.nr }, ...p.vs && { variable_symbol: p.vs }, ...p.due && { due: p.due }, ...!p.stop.length && { message_when_paying_from_abroad: abroadMessage(p) }, ...p.qrIban && { note: "QR-IBAN: made for payments within Switzerland and Liechtenstein. From another country, ask the company first for a normal IBAN with an RF reference." } });
+var LOOK = { abroad: "Czech code with an account in another country", bank: "bank number not in our copy of the official list", bic: "the BIC in the code does not belong to this bank; the BIC given here is from the official list", ccy: "the Czech rules allow only CZK in this code: check the currency on the bill", repeat: "a standing order, not a single payment", alt: "the code names other accounts too", symbol: "a payment number in the code (VS, SS, KS or RF) is not a valid number: copy it from the bill", old: "old address format, not allowed on new bills since 22 November 2025", euro: "euro bills with a QR-IBAN are being phased out by the end of November 2027" };
+var landQr = (p) => ({ is_payment_code: true, kind: p.kind === "ch" ? "Swiss QR-bill" : "Czech QR platba", do_not_pay: p.stop.length > 0, ...p.stop.length && { why: p.stop.map((k) => STOP[k]) }, ...p.warn.length && { look_out_for: p.warn.map((k) => LOOK[k]) }, name: p.name || null, ...p.address && { address: p.address }, iban: prettyIban(p.iban), ...p.account && { czech_account: p.account }, bank: p.bank || null, bic: p.bic || null, amount: p.cent === null ? null : euro(p.cent), currency: p.ccy, ...p.ref && { reference: p.ref }, ...p.nr && { invoice: p.nr }, ...p.vs && { variable_symbol: p.vs }, ...p.ss && { specific_symbol: p.ss }, ...p.ks && { constant_symbol: p.ks }, ...p.msg && { message: p.msg }, ...p.other.length && { other_accounts: p.other.map(prettyIban) }, ...p.due && { due: p.due }, ...!p.stop.length && !p.qrIban && { message_when_paying_from_abroad: abroadMessage(p) }, ...p.qrIban && { note: "QR-IBAN: made for payments within Switzerland and Liechtenstein. From another country, ask the company first for a normal IBAN with an RF reference." } });
 var TOOLS = [
   {
     name: "create_payment_qr",
@@ -4187,7 +4214,7 @@ var TOOLS = [
       } catch (e) {
         throw e.file && e.message === "columns" ? new Error(`${e.file}: ${SAY.columns}`) : e;
       }
-      const all = new Map([...new Set(r.accounts.map((a) => a.account))].map((a, i2) => [a, i2 + 1])), acct = (a) => isAccount(a) ? a.includes("/") ? a : prettyIban(a) : !a ? "not in the file" : `account ${all.get(a)}`, day2 = (b) => [b.date, b.value].find((d) => /^\d{4}-\d\d-\d\d$/.test(d)) || "no valid date";
+      const all = new Map([...new Set(r.accounts.map((a) => a.account))].map((a, i2) => [a, i2 + 1])), acct = (a) => isAccount(a) ? /^[A-Z]{2}\d{2}/.test(a) ? prettyIban(a) : a : !a ? "not in the file" : `account ${all.get(a)}`, day2 = (b) => [b.date, b.value].find((d) => /^\d{4}-\d\d-\d\d$/.test(d)) || "no valid date";
       const spot = (b) => ({ ...input.length > 1 && { file: b.file }, booking: b.nr, ...b.line && { line: b.line }, date: day2(b), amount: euro(b.cent), currency: b.ccy }), some = (x2) => x2 === null ? null : euro(x2);
       const problems = r.findings.map((f) => ({
         problem: FOUND[f.code],
@@ -4240,7 +4267,9 @@ var TOOLS = [
     run({ files }) {
       if (!Array.isArray(files) || !files.length) throw new Error("Give at least one file");
       const skipped = [];
-      const all = list(files, skipped).map(readInvoice).map(({ file, problem, invoice: f }) => problem ? { file, problem } : { file, pay: f.soort === "betaal", ...f.soort !== "betaal" && { why_not: WHY[f.soort] }, supplier: f.seller, ...f.name !== f.seller && { account_holder: f.name }, invoice: f.nr, date: f.date, amount: f.cent === null ? null : euro(f.cent), currency: f.ccy, iban: f.iban ? prettyIban(f.iban) : null, ...f.iban && { iban_check: checkIban(f.iban) }, ...f.bic && { bic: f.bic }, reference: f.ref, due: f.due, ...f.meer && { look_out_for: "the invoice names more than one account" } });
+      const found = list(files, skipped);
+      if (found.length > 500) throw new Error(`${found.length} files. At most 500 at a time`);
+      const all = found.map(readInvoice).map(({ file, problem, invoice: f }) => problem ? { file, problem } : { file, pay: PAY.has(f.soort), ...!PAY.has(f.soort) && { why_not: WHY[f.soort] }, supplier: f.seller, ...f.name !== f.seller && { account_holder: f.name }, invoice: f.nr, date: f.date, amount: f.cent === null ? null : euro(f.cent), currency: f.ccy, iban: f.iban ? prettyIban(f.iban) : null, ...f.iban && { iban_check: checkIban(f.iban) }, ...f.bic && { bic: f.bic }, reference: f.ref, due: f.due, ...(f.meer || f.soort === "valuta") && { look_out_for: [f.soort === "valuta" && "not in euro: pay it at the bank as a foreign payment, not with a SEPA payment", f.meer && "the invoice names more than one account"].filter(Boolean) } });
       return text({ invoices: all, ...skipped.length && { skipped } });
     }
   },
@@ -4255,7 +4284,9 @@ var TOOLS = [
       try {
         s = statementRows2(bytes);
       } catch {
-        const rows2 = parts(bytes).flatMap((b) => csvTable(decode(b)).rows).filter((r) => r.cent).map((r) => ({ ...r, text: r.text || r.all }));
+        const loose = parts(bytes);
+        if (!loose.length) throw new Error("No bank file in this zip");
+        const rows2 = loose.flatMap((b) => csvTable(decode(b)).rows).filter((r) => r.cent).map((r) => ({ ...r, text: r.text || r.all }));
         s = { format: "csv", accounts: [...new Set(rows2.map((r) => r.account).filter(Boolean))], rows: rows2 };
       }
       const booked = s.rows.filter((r) => r.status !== "pending"), sum = {};

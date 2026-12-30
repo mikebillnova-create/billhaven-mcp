@@ -41,21 +41,23 @@ export function qrPng(payload, scale = 8) {
 }
 function crc(b) { let c = ~0; for (const v of b) { c ^= v; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1; } return ~c >>> 0; }
 
+/** File names of bank files, also inside a zip. */
+export const EXT = ['.xml', '.csv', '.txt', '.sta', '.swi', '.940', '.gpc', '.abo', '.mt940', '.053', '.c53', '.tab'];
 /** Banks often hand out CAMT as a zip. Always returns a list of loose files. */
 export function parts(input) {
   if (typeof input === 'string' || input[0] !== 0x50 || input[1] !== 0x4b) return [input];
   let size = 0; return Object.values(unzipSync(input, { filter: (z) => {
-    if (!/\.(xml|csv|txt|sta|swi|940|mt940|053|c53|tab)$/i.test(z.name) || /(^|\/)(\._|__MACOSX|readme|leesmij|liesmich)/i.test(z.name)) return false;
+    if (!EXT.some((e) => z.name.toLowerCase().endsWith(e)) || /(^|\/)(\._|__MACOSX|readme|leesmij|liesmich)/i.test(z.name)) return false;
     if ((size += z.originalSize) > 6e7) throw new Error('The files in this zip are larger than 60 MB together'); return true;
   } }));
 }
-/** CAMT or MT940, also zipped -> {rows, accounts} with name, account and description per booking. */
+/** CAMT, MT940 or GPC, also zipped -> {rows, accounts} with name, account and description per booking. */
 export function statementRows(input) {
   const all = parts(input).map(rowsOne);
   if (!all.length) throw new Error('format');
   return { format: all[0].format, rows: all.flatMap((r) => r.rows), accounts: [...new Set(all.flatMap((r) => r.accounts))] };
 }
-/** CAMT, MT940 or CSV, also zipped -> {format, count, credits: [{cent, text, date}]}. */
+/** CAMT, MT940, GPC or CSV, also zipped -> {format, count, credits: [{cent, text, date}]}. */
 export function readBankFile(input) {
   const all = parts(input).map(readOne);
   if (!all.length) throw new Error('columns');

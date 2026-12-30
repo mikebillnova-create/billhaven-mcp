@@ -1,6 +1,6 @@
 ---
 name: billhaven
-description: Makes and checks euro bank payment QR codes (SEPA, EPC, GiroCode), checks IBANs and RF references, finds out which invoices were paid from a bank file (CAMT.053, MT940 or CSV), checks a bank file before it goes into an accounting program, and turns many invoices into one SEPA payment file (pain.001). Use when someone wants a payment QR code on a bill, doubts a payment code or IBAN, wants someone else to pay a bill, wants to pay a pile of invoices at once, asks who paid, or has a bank file that will not import or does not add up.
+description: Makes and checks euro bank payment QR codes (SEPA, EPC, GiroCode), checks IBANs and RF references, reads Swiss QR-bills and Czech QR platba codes, reads e-invoices (XRechnung, ZUGFeRD, Factur-X, Peppol), finds out which invoices were paid from a bank file (CAMT.053, MT940, CSV or Czech GPC), checks a bank file before it goes into an accounting program, and turns many invoices into one SEPA payment file (pain.001). Use when someone wants a payment QR code on a bill, doubts a payment code or IBAN, wants someone else to pay a bill, wants to pay a pile of invoices at once, asks who paid, or has a bank file that will not import or does not add up.
 license: MIT
 compatibility: Works without tools through links to billhaven.app. With the billhaven MCP server (Node.js 20+) it also makes images and reads bank files on the user's computer.
 ---
@@ -41,6 +41,6 @@ The details go after the `#`. That part of a web address is not sent to a server
 
 ## When it does not fit
 
-- Another currency than the euro, or an account outside the SEPA area.
+- Making a payment code or a payment file in another currency than the euro, or for an account outside the SEPA area. Reading a Swiss or Czech code, an invoice or a bank file in another currency does work.
 - Card payments, refunds or buyer protection.
 - In the Netherlands many banking apps do not read these QR codes. Give the bill link there.

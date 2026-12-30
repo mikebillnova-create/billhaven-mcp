@@ -104,8 +104,8 @@ Amounts are whole cents. `billhaven/core` has the payment, IBAN, reference and b
 | --- | --- |
 | CAMT.052, CAMT.053, CAMT.054 | XML, also as a zip |
 | MT940 | `.sta`, `.940`, `.swi`, `.txt` |
-| GPC, also called ABO (Czech banks) | `.gpc`, `.txt` |
-| CSV | Finds the columns by their names, in English, Dutch and German |
+| GPC, also called ABO (Czech banks) | `.gpc`, `.abo`, `.txt` |
+| CSV | Finds the columns by their names, in English, Dutch, German and Czech |
 
 Checked by hand against public sample files (not in this repository) in the formats of ABN AMRO, ASN, Commerzbank, Deutsche Bank, DKB, ING, KBC, Knab, N26, Rabobank, SNS, Sparkasse, Triodos and Volksbank. Banks change their files. If yours reads wrong, open an issue with a file in which you changed the names and numbers. Never post a real statement.
 
@@ -116,7 +116,7 @@ Checked by hand against public sample files (not in this repository) in the form
 - A code without an amount is allowed by the standard, but not every banking app accepts it. Test it before you print posters.
 - "paid" needs both the reference and the exact amount. The date and amount columns of a CSV are not searched for an invoice number, and a piece of a date, a time or an amount in the description does not count as one: 12-2026 is not found in 05.12.2026. A longer number that starts with yours, such as 2027-0042-2, does count as 2027-0042, so give invoices numbers of the same length. A payment with the same amount but no reference is reported as "check".
 - A correct IBAN says nothing about who owns the account. Compare the name with the bill.
-- Bookings that are still pending, and bookings in another currency than the euro, do not count as a payment.
+- Bookings that are still pending, reversed bookings, and bookings in another currency than the euro, do not count as a payment.
 
 ## Privacy Policy
 
